@@ -31,6 +31,7 @@ import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.LocalFireDepartment
@@ -41,6 +42,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -88,6 +90,7 @@ fun RecipeBookScreen(
     onRecipeClick: (Recipe) -> Unit,
     onToggleFavorite: (Recipe) -> Unit,
     onCreateRecipe: () -> Unit,
+    onImportFromText: () -> Unit,
     onImportTemplates: () -> Unit,
     contentPadding: PaddingValues
 ) {
@@ -165,6 +168,7 @@ fun RecipeBookScreen(
                 EmptyRecipeBookState(
                     isBusy = isBusy,
                     onCreateRecipe = onCreateRecipe,
+                    onImportFromText = onImportFromText,
                     onImportTemplates = onImportTemplates,
                     contentPadding = contentPadding
                 )
@@ -194,7 +198,8 @@ fun RecipeBookScreen(
                                 onSearchChange = onSearchChange,
                                 onSelectCategory = onSelectCategory,
                                 onToggleFavoritesOnly = onToggleFavoritesOnly,
-                                onSelectSortMode = onSelectSortMode
+                                onSelectSortMode = onSelectSortMode,
+                                onImportFromText = onImportFromText
                             )
                         }
 
@@ -256,15 +261,16 @@ private fun RecipeBookHeader(
     onSearchChange: (String) -> Unit,
     onSelectCategory: (RecipeCategory?) -> Unit,
     onToggleFavoritesOnly: () -> Unit,
-    onSelectSortMode: (RecipeSortMode) -> Unit
+    onSelectSortMode: (RecipeSortMode) -> Unit,
+    onImportFromText: () -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.Bottom
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = stringResource(R.string.app_name),
                     style = MaterialTheme.typography.headlineLarge,
@@ -274,6 +280,24 @@ private fun RecipeBookHeader(
                     text = "${stringResource(R.string.recipes_header_subtitle)} · 共 $totalCount 道菜 · $favoriteCount 道拿手",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            FilledTonalButton(
+                onClick = onImportFromText,
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier.testTag("header_import_recipe_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ContentPaste,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "AI导入",
+                    style = MaterialTheme.typography.labelLarge
                 )
             }
         }
@@ -607,6 +631,7 @@ private fun RecipeJournalCard(
 private fun EmptyRecipeBookState(
     isBusy: Boolean,
     onCreateRecipe: () -> Unit,
+    onImportFromText: () -> Unit,
     onImportTemplates: () -> Unit,
     contentPadding: PaddingValues
 ) {
@@ -668,6 +693,28 @@ private fun EmptyRecipeBookState(
                 Text(
                     text = stringResource(R.string.recipes_create_first),
                     style = MaterialTheme.typography.titleMedium
+                )
+            }
+        }
+        item {
+            FilledTonalButton(
+                onClick = onImportFromText,
+                enabled = !isBusy,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .testTag("empty_import_text_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ContentPaste,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.recipes_import_from_text),
+                    style = MaterialTheme.typography.labelLarge
                 )
             }
         }

@@ -14,6 +14,8 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverter
 import androidx.room.TypeConverters
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 import org.json.JSONArray
 
@@ -104,6 +106,25 @@ data class CookingLogEntity(
     )
 }
 
+@Entity(tableName = "shopping_items")
+data class ShoppingItemEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val amountLabel: String,
+    val sourceDishes: String,
+    val checked: Boolean,
+    val createdAtMillis: Long
+) {
+    fun toDomain(): ShoppingItem = ShoppingItem(
+        id = id,
+        name = name,
+        amountLabel = amountLabel,
+        sourceDishes = sourceDishes,
+        checked = checked,
+        createdAtMillis = createdAtMillis
+    )
+}
+
 class StringListConverters {
     @TypeConverter
     fun fromList(list: List<String>): String {
@@ -173,11 +194,32 @@ interface RecipeDao {
 
     @Query("DELETE FROM cooking_logs WHERE id = :logId")
     suspend fun deleteCookingLogById(logId: String)
+
+    @Query("SELECT * FROM shopping_items ORDER BY checked ASC, createdAtMillis ASC")
+    fun observeShoppingItems(): Flow<List<ShoppingItemEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertShoppingItem(item: ShoppingItemEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertShoppingItems(items: List<ShoppingItemEntity>)
+
+    @Query("UPDATE shopping_items SET checked = :checked WHERE id = :id")
+    suspend fun updateShoppingItemChecked(id: String, checked: Boolean)
+
+    @Query("DELETE FROM shopping_items WHERE id = :id")
+    suspend fun deleteShoppingItemById(id: String)
+
+    @Query("DELETE FROM shopping_items WHERE checked = 1")
+    suspend fun deleteCheckedShoppingItems()
+
+    @Query("DELETE FROM shopping_items")
+    suspend fun deleteAllShoppingItems()
 }
 
 @Database(
-    entities = [RecipeEntity::class, CookingLogEntity::class],
-    version = 1,
+    entities = [RecipeEntity::class, CookingLogEntity::class, ShoppingItemEntity::class],
+    version = 2,
     exportSchema = false
 )
 @TypeConverters(StringListConverters::class)
@@ -185,6 +227,24 @@ abstract class RecipeDatabase : RoomDatabase() {
     abstract fun recipeDao(): RecipeDao
 
     companion object {
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `shopping_items` (
+                        `id` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `amountLabel` TEXT NOT NULL,
+                        `sourceDishes` TEXT NOT NULL,
+                        `checked` INTEGER NOT NULL,
+                        `createdAtMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: RecipeDatabase? = null
 
@@ -194,7 +254,10 @@ abstract class RecipeDatabase : RoomDatabase() {
                     context.applicationContext,
                     RecipeDatabase::class.java,
                     "sifang_weiji_local.db"
-                ).build().also { INSTANCE = it }
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .build()
+                    .also { INSTANCE = it }
             }
         }
     }

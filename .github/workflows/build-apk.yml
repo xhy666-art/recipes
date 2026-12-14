@@ -5,6 +5,9 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
@@ -59,3 +62,16 @@ jobs:
           name: sifang-weiji-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+      - name: Publish direct APK download link in GitHub Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk sifang-weiji.apk
+          if gh release view latest >/dev/null 2>&1; then
+            gh release upload latest sifang-weiji.apk --clobber
+          else
+            gh release create latest sifang-weiji.apk \
+              --title "私房味记 最新安装包" \
+              --notes "免登录、离线可用的 Android 私房菜谱手账安装包，直接点击下方 sifang-weiji.apk 即可下载安装。"
+          fi

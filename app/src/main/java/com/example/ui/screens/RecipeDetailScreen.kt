@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.content.Intent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -25,6 +26,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AddShoppingCart
 import androidx.compose.material.icons.rounded.CheckBox
 import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -34,12 +37,16 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.People
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -49,6 +56,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -58,6 +66,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -65,7 +74,9 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.CookingLog
+import com.example.data.KitchenToolsEngine
 import com.example.data.Recipe
+import com.example.data.RecipeBackupCodec
 import com.example.ui.components.CategoryPill
 import com.example.ui.components.RecipeCoverImage
 
@@ -77,6 +88,8 @@ fun RecipeDetailScreen(
     onEdit: () -> Unit,
     onToggleFavorite: () -> Unit,
     onDelete: () -> Unit,
+    onStartFocusMode: () -> Unit,
+    onAddToShoppingList: (Int) -> Unit,
     onAddReview: () -> Unit,
     onPromoteTip: (CookingLog) -> Unit,
     onDeleteLog: (CookingLog) -> Unit
@@ -103,9 +116,13 @@ fun RecipeDetailScreen(
         return
     }
 
+    val context = LocalContext.current
     var showDeleteDialog by remember { mutableStateOf(false) }
     var checkedIngredients by remember(recipe.id) { mutableStateOf(setOf<Int>()) }
     var checkedSteps by remember(recipe.id) { mutableStateOf(setOf<Int>()) }
+    val baseServings = recipe.servings.toInt().coerceAtLeast(1)
+    var targetServings by remember(recipe.id, baseServings) { mutableIntStateOf(baseServings) }
+    val servingsMultiplier = targetServings.toDouble() / baseServings.toDouble()
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -115,17 +132,39 @@ fun RecipeDetailScreen(
                 tonalElevation = 4.dp,
                 shadowElevation = 6.dp
             ) {
-                Box(
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .navigationBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Button(
+                        onClick = onStartFocusMode,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .weight(1.25f)
+                            .height(52.dp)
+                            .testTag("detail_start_focus_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.LocalFireDepartment,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.kitchen_start_focus),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    FilledTonalButton(
                         onClick = onAddReview,
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier
-                            .fillMaxWidth()
+                            .weight(1f)
                             .height(52.dp)
                             .testTag("detail_add_review_button")
                     ) {
@@ -134,10 +173,11 @@ fun RecipeDetailScreen(
                             contentDescription = null,
                             modifier = Modifier.size(20.dp)
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = stringResource(R.string.detail_log_cooking),
-                            style = MaterialTheme.typography.titleMedium
+                            text = stringResource(R.string.action_add_review),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
                 }
@@ -202,6 +242,35 @@ fun RecipeDetailScreen(
                         }
 
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            IconButton(
+                                onClick = {
+                                    val shareText = RecipeBackupCodec.formatRecipeForShare(
+                                        recipe = recipe,
+                                        targetServings = targetServings
+                                    )
+                                    val intent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_SUBJECT, recipe.title)
+                                        putExtra(Intent.EXTRA_TEXT, shareText)
+                                    }
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent.createChooser(intent, "分享菜谱给家人或微信")
+                                        )
+                                    }
+                                },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.88f))
+                                    .testTag("detail_share_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Share,
+                                    contentDescription = "分享菜谱",
+                                    tint = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
                             IconButton(
                                 onClick = onToggleFavorite,
                                 modifier = Modifier
@@ -371,11 +440,40 @@ fun RecipeDetailScreen(
 
             if (recipe.ingredients.isNotEmpty()) {
                 item {
-                    SectionHeading(
-                        title = stringResource(R.string.detail_ingredients),
-                        trailing = "${checkedIngredients.size}/${recipe.ingredients.size} 已备齐",
-                        modifier = Modifier.padding(horizontal = 16.dp)
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(
+                                text = stringResource(R.string.detail_ingredients),
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Text(
+                                text = "${checkedIngredients.size}/${recipe.ingredients.size} 已备齐",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        FilledTonalButton(
+                            onClick = { onAddToShoppingList(targetServings) },
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("detail_add_to_shopping_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AddShoppingCart,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("加入买菜清单", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
                 }
                 item {
                     Card(
@@ -392,8 +490,82 @@ fun RecipeDetailScreen(
                             .padding(horizontal = 16.dp)
                     ) {
                         Column(modifier = Modifier.padding(vertical = 6.dp)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column {
+                                    Text(
+                                        text = "按就餐人数换算",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = if (targetServings == baseServings) {
+                                            "原配方 ${baseServings} 人份"
+                                        } else {
+                                            "已按 ${targetServings} 人份换算（原 ${baseServings} 人份）"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (targetServings == baseServings) {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        } else {
+                                            MaterialTheme.colorScheme.primary
+                                        }
+                                    )
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (targetServings != baseServings) {
+                                        TextButton(
+                                            onClick = { targetServings = baseServings },
+                                            modifier = Modifier.testTag("detail_servings_reset")
+                                        ) {
+                                            Text("还原")
+                                        }
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            if (targetServings > 1) targetServings -= 1
+                                        },
+                                        enabled = targetServings > 1,
+                                        modifier = Modifier.testTag("detail_servings_minus")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Remove,
+                                            contentDescription = "减少人数"
+                                        )
+                                    }
+                                    Text(
+                                        text = "${targetServings}人",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    IconButton(
+                                        onClick = {
+                                            if (targetServings < 50) targetServings += 1
+                                        },
+                                        enabled = targetServings < 50,
+                                        modifier = Modifier.testTag("detail_servings_plus")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Add,
+                                            contentDescription = "增加人数"
+                                        )
+                                    }
+                                }
+                            }
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                            )
                             recipe.ingredients.forEachIndexed { index, ingredient ->
                                 val isChecked = index in checkedIngredients
+                                val displayIngredient = remember(ingredient, servingsMultiplier) {
+                                    KitchenToolsEngine.scaleIngredientLine(ingredient, servingsMultiplier)
+                                }
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -423,7 +595,7 @@ fun RecipeDetailScreen(
                                     )
                                     Spacer(modifier = Modifier.width(12.dp))
                                     Text(
-                                        text = ingredient,
+                                        text = displayIngredient,
                                         style = MaterialTheme.typography.bodyLarge,
                                         color = if (isChecked) {
                                             MaterialTheme.colorScheme.onSurfaceVariant

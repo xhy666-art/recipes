@@ -1,5 +1,12 @@
 package com.example.ui
 
+import android.content.Context
+import android.media.AudioManager
+import android.media.ToneGenerator
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -14,10 +21,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.PersonOutline
+import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -38,6 +49,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -54,17 +66,24 @@ import androidx.navigation.navArgument
 import com.example.R
 import com.example.data.RecipeDatabase
 import com.example.data.RecipeRepository
+import com.example.ui.screens.CookingFocusScreen
 import com.example.ui.screens.CookingLogEditorScreen
 import com.example.ui.screens.KitchenStatsScreen
+import com.example.ui.screens.KitchenToolkitScreen
 import com.example.ui.screens.RecipeBookScreen
 import com.example.ui.screens.RecipeDetailScreen
 import com.example.ui.screens.RecipeEditorScreen
+import com.example.ui.screens.RecipeImportScreen
 import com.example.ui.screens.ReviewTimelineScreen
 import com.example.viewmodel.JournalViewModel
 import com.example.viewmodel.UiState
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 const val ROUTE_HOME = "home"
 const val ROUTE_RECIPE_DETAIL = "recipe_detail/{recipeId}"
+const val ROUTE_COOKING_FOCUS = "cooking_focus/{recipeId}"
+const val ROUTE_RECIPE_IMPORT = "recipe_import"
 const val ROUTE_RECIPE_EDITOR = "recipe_editor?recipeId={recipeId}"
 const val ROUTE_REVIEW_EDITOR = "review_editor?recipeId={recipeId}"
 
@@ -77,12 +96,14 @@ private data class MainTab(
 
 private val MAIN_TABS = listOf(
     MainTab(R.string.nav_recipes, Icons.Rounded.AutoStories, Icons.Outlined.AutoStories, "tab_recipes"),
+    MainTab(R.string.nav_kitchen, Icons.Rounded.Timer, Icons.Outlined.Timer, "tab_kitchen"),
     MainTab(R.string.nav_reviews, Icons.Rounded.EditNote, Icons.Outlined.EditNote, "tab_reviews"),
     MainTab(R.string.nav_profile, Icons.Rounded.Person, Icons.Outlined.PersonOutline, "tab_profile")
 )
 
 @Composable
 fun AppRoot() {
+    val context = LocalContext.current
     val viewModel: JournalViewModel = viewModel(
         factory = viewModelFactory {
             initializer {
@@ -90,7 +111,7 @@ fun AppRoot() {
                     "APPLICATION_KEY missing from CreationExtras"
                 }
                 val database = RecipeDatabase.getInstance(app)
-                JournalViewModel(RecipeRepository(database))
+                JournalViewModel(app.applicationContext, RecipeRepository(database))
             }
         }
     )
@@ -103,11 +124,29 @@ fun AppRoot() {
     val sortMode by viewModel.sortMode.collectAsStateWithLifecycle()
     val pendingTipsOnly by viewModel.pendingTipsOnly.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
+    val kitchenTimers by viewModel.kitchenTimers.collectAsStateWithLifecycle()
+    val shoppingItems by viewModel.shoppingItems.collectAsStateWithLifecycle()
+    val pendingImportedDraft by viewModel.pendingImportedDraft.collectAsStateWithLifecycle()
+
+    val activeTimerCount = remember(kitchenTimers) {
+        kitchenTimers.count { it.running || it.finished }
+    }
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(viewModel) {
         viewModel.snackbarMessages.collect { message ->
             snackbarHostState.showSnackbar(message)
+        }
+    }
+
+    LaunchedEffect(viewModel, context) {
+        viewModel.timerFinishedEvents.collect { finishedTimer ->
+            launch {
+                triggerKitchenTimerAlert(context)
+            }
+            launch {
+                snackbarHostState.showSnackbar("⏰ 计时结束：${finishedTimer.label}")
+            }
         }
     }
 
@@ -138,9 +177,10 @@ fun AppRoot() {
                                     selected = selected,
                                     onClick = { selectedTabIndex = index },
                                     icon = {
-                                        Icon(
-                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                            contentDescription = stringResource(tab.labelRes)
+                                        TabIconWithOptionalBadge(
+                                            icon = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                            contentDescription = stringResource(tab.labelRes),
+                                            badgeCount = if (index == 1) activeTimerCount else 0
                                         )
                                     },
                                     label = { Text(stringResource(tab.labelRes)) },
@@ -166,9 +206,10 @@ fun AppRoot() {
                                             selected = selected,
                                             onClick = { selectedTabIndex = index },
                                             icon = {
-                                                Icon(
-                                                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                                    contentDescription = stringResource(tab.labelRes)
+                                                TabIconWithOptionalBadge(
+                                                    icon = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                                    contentDescription = stringResource(tab.labelRes),
+                                                    badgeCount = if (index == 1) activeTimerCount else 0
                                                 )
                                             },
                                             label = { Text(stringResource(tab.labelRes)) },
@@ -182,7 +223,10 @@ fun AppRoot() {
                             when (selectedTabIndex) {
                                 0 -> {
                                     ExtendedFloatingActionButton(
-                                        onClick = { navController.navigate("recipe_editor") },
+                                        onClick = {
+                                            viewModel.clearPendingImportedDraft()
+                                            navController.navigate("recipe_editor")
+                                        },
                                         containerColor = MaterialTheme.colorScheme.primary,
                                         contentColor = MaterialTheme.colorScheme.onPrimary,
                                         modifier = Modifier.testTag("fab_add_recipe")
@@ -195,7 +239,7 @@ fun AppRoot() {
                                         Text(stringResource(R.string.action_add_recipe))
                                     }
                                 }
-                                1 -> {
+                                2 -> {
                                     if (allRecipes.isNotEmpty()) {
                                         ExtendedFloatingActionButton(
                                             onClick = { navController.navigate("review_editor") },
@@ -232,12 +276,39 @@ fun AppRoot() {
                                         navController.navigate("recipe_detail/${recipe.id}")
                                     },
                                     onToggleFavorite = viewModel::toggleFavorite,
-                                    onCreateRecipe = { navController.navigate("recipe_editor") },
+                                    onCreateRecipe = {
+                                        viewModel.clearPendingImportedDraft()
+                                        navController.navigate("recipe_editor")
+                                    },
+                                    onImportFromText = { navController.navigate(ROUTE_RECIPE_IMPORT) },
                                     onImportTemplates = viewModel::importStarterTemplates,
                                     contentPadding = innerPadding
                                 )
 
-                                1 -> ReviewTimelineScreen(
+                                1 -> KitchenToolkitScreen(
+                                    recipes = allRecipes,
+                                    timers = kitchenTimers,
+                                    shoppingItems = shoppingItems,
+                                    onStartFocusMode = { recipeId ->
+                                        navController.navigate("cooking_focus/$recipeId")
+                                    },
+                                    onAddTimer = viewModel::startQuickTimer,
+                                    onToggleTimer = viewModel.timerController::toggleTimer,
+                                    onAddOneMinute = viewModel.timerController::addOneMinute,
+                                    onResetTimer = viewModel.timerController::resetTimer,
+                                    onDismissFinished = viewModel.timerController::dismissFinished,
+                                    onRemoveTimer = viewModel.timerController::removeTimer,
+                                    onGenerateShoppingList = viewModel::generateShoppingList,
+                                    onAddManualShoppingItem = viewModel::addManualShoppingItem,
+                                    onToggleShoppingItem = viewModel::toggleShoppingItem,
+                                    onDeleteShoppingItem = viewModel::deleteShoppingItem,
+                                    onClearCheckedShopping = viewModel::clearCheckedShoppingItems,
+                                    onClearAllShopping = viewModel::clearAllShoppingItems,
+                                    onNotify = viewModel::emitMessage,
+                                    contentPadding = innerPadding
+                                )
+
+                                2 -> ReviewTimelineScreen(
                                     logsState = logsState,
                                     recipes = allRecipes,
                                     pendingTipsOnly = pendingTipsOnly,
@@ -259,6 +330,12 @@ fun AppRoot() {
                                         navController.navigate("recipe_detail/$recipeId")
                                     },
                                     onImportTemplates = viewModel::importStarterTemplates,
+                                    onExportBackup = { uri ->
+                                        viewModel.exportBackupToUri(context, uri, allRecipes, allLogs)
+                                    },
+                                    onRestoreBackup = { uri ->
+                                        viewModel.restoreBackupFromUri(context, uri)
+                                    },
                                     contentPadding = innerPadding
                                 )
                             }
@@ -288,6 +365,12 @@ fun AppRoot() {
                         navController.popBackStack()
                     }
                 },
+                onStartFocusMode = { navController.navigate("cooking_focus/$recipeId") },
+                onAddToShoppingList = { servings ->
+                    if (recipe != null) {
+                        viewModel.addSingleRecipeToShoppingList(recipe, servings)
+                    }
+                },
                 onAddReview = { navController.navigate("review_editor?recipeId=$recipeId") },
                 onPromoteTip = { log ->
                     if (recipe != null) {
@@ -295,6 +378,49 @@ fun AppRoot() {
                     }
                 },
                 onDeleteLog = { log -> viewModel.deleteCookingLog(log.id) }
+            )
+        }
+
+        composable(
+            route = ROUTE_COOKING_FOCUS,
+            arguments = listOf(navArgument("recipeId") { type = NavType.StringType })
+        ) { backStackEntry ->
+            val recipeId = backStackEntry.arguments?.getString("recipeId").orEmpty()
+            val recipe = allRecipes.firstOrNull { it.id == recipeId }
+            CookingFocusScreen(
+                recipe = recipe,
+                timers = kitchenTimers,
+                onBack = { navController.popBackStack() },
+                onFinishAndReview = {
+                    navController.popBackStack()
+                    navController.navigate("review_editor?recipeId=$recipeId")
+                },
+                onStartTimer = viewModel::startQuickTimer,
+                onToggleTimer = viewModel.timerController::toggleTimer,
+                onAddOneMinute = viewModel.timerController::addOneMinute,
+                onResetTimer = viewModel.timerController::resetTimer,
+                onDismissFinished = viewModel.timerController::dismissFinished,
+                onRemoveTimer = viewModel.timerController::removeTimer
+            )
+        }
+
+        composable(ROUTE_RECIPE_IMPORT) {
+            RecipeImportScreen(
+                isBusy = isBusy,
+                onBack = { navController.popBackStack() },
+                onDirectSave = { draft ->
+                    viewModel.saveRecipe(draft) { savedId ->
+                        navController.popBackStack()
+                        navController.navigate("recipe_detail/$savedId")
+                    }
+                },
+                onOpenInEditor = { draft ->
+                    viewModel.stageImportedDraft(draft)
+                    navController.popBackStack()
+                    navController.navigate("recipe_editor") {
+                        launchSingleTop = true
+                    }
+                }
             )
         }
 
@@ -312,12 +438,22 @@ fun AppRoot() {
             val existingRecipe = recipeId?.let { id -> allRecipes.firstOrNull { it.id == id } }
             RecipeEditorScreen(
                 existingRecipe = existingRecipe,
+                initialDraft = if (existingRecipe == null) pendingImportedDraft else null,
                 isBusy = isBusy,
-                onBack = { navController.popBackStack() },
+                onBack = {
+                    viewModel.clearPendingImportedDraft()
+                    navController.popBackStack()
+                },
                 onSave = { draft ->
                     viewModel.saveRecipe(draft) {
+                        viewModel.clearPendingImportedDraft()
                         navController.popBackStack()
                     }
+                },
+                onOpenImportScreen = if (existingRecipe == null) {
+                    { navController.navigate(ROUTE_RECIPE_IMPORT) }
+                } else {
+                    null
                 }
             )
         }
@@ -345,5 +481,59 @@ fun AppRoot() {
                 }
             )
         }
+    }
+}
+
+@Composable
+private fun TabIconWithOptionalBadge(
+    icon: ImageVector,
+    contentDescription: String,
+    badgeCount: Int
+) {
+    if (badgeCount > 0) {
+        BadgedBox(
+            badge = {
+                Badge {
+                    Text(text = if (badgeCount > 9) "9+" else "$badgeCount")
+                }
+            }
+        ) {
+            Icon(imageVector = icon, contentDescription = contentDescription)
+        }
+    } else {
+        Icon(imageVector = icon, contentDescription = contentDescription)
+    }
+}
+
+private suspend fun triggerKitchenTimerAlert(context: Context) {
+    runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val vibratorManager = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+            vibratorManager?.defaultVibrator?.vibrate(
+                VibrationEffect.createWaveform(longArrayOf(0, 260, 140, 260, 140, 360), -1)
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            val vibrator = context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vibrator?.vibrate(
+                    VibrationEffect.createWaveform(longArrayOf(0, 260, 140, 260, 140, 360), -1)
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator?.vibrate(600L)
+            }
+        }
+    }
+
+    val toneGenerator = runCatching {
+        ToneGenerator(AudioManager.STREAM_ALARM, 90)
+    }.getOrNull() ?: return
+
+    try {
+        toneGenerator.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 900)
+        delay(1000L)
+    } finally {
+        runCatching { toneGenerator.release() }
     }
 }

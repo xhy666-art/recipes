@@ -17,6 +17,9 @@ class RecipeRepository(private val db: RecipeDatabase) {
     fun observeCookingLogs(): Flow<List<CookingLog>> =
         dao.observeCookingLogs().map { entities -> entities.map { it.toDomain() } }
 
+    fun observeShoppingItems(): Flow<List<ShoppingItem>> =
+        dao.observeShoppingItems().map { entities -> entities.map { it.toDomain() } }
+
     suspend fun saveRecipe(draft: RecipeDraft): Result<String> {
         return try {
             val cleanTitle = draft.title.trim().take(80)
@@ -304,6 +307,127 @@ class RecipeRepository(private val db: RecipeDatabase) {
                     )
                 )
             }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun restoreBackup(payload: BackupPayload): Result<BackupRestoreSummary> {
+        return try {
+            db.withTransaction {
+                payload.recipes.forEach { recipe ->
+                    dao.upsertRecipe(recipe)
+                }
+                payload.logs.forEach { log ->
+                    dao.insertCookingLog(log)
+                }
+            }
+            Result.success(
+                BackupRestoreSummary(
+                    recipeCount = payload.recipes.size,
+                    logCount = payload.logs.size
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun addShoppingItems(
+        items: List<ShoppingItem>,
+        replaceExisting: Boolean = false
+    ): Result<Int> {
+        return try {
+            val entities = items.map { item ->
+                ShoppingItemEntity(
+                    id = item.id,
+                    name = item.name.trim().take(60),
+                    amountLabel = item.amountLabel.trim().take(60),
+                    sourceDishes = item.sourceDishes.trim().take(120),
+                    checked = item.checked,
+                    createdAtMillis = item.createdAtMillis
+                )
+            }.filter { it.name.isNotEmpty() }
+
+            db.withTransaction {
+                if (replaceExisting) {
+                    dao.deleteAllShoppingItems()
+                }
+                if (entities.isNotEmpty()) {
+                    dao.upsertShoppingItems(entities)
+                }
+            }
+            Result.success(entities.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun addManualShoppingItem(name: String, amountLabel: String): Result<Unit> {
+        return try {
+            val cleanName = name.trim().take(60)
+            require(cleanName.isNotEmpty()) { "请输入要买的食材名称" }
+            dao.upsertShoppingItem(
+                ShoppingItemEntity(
+                    id = UUID.randomUUID().toString(),
+                    name = cleanName,
+                    amountLabel = amountLabel.trim().take(60),
+                    sourceDishes = "手动添加",
+                    checked = false,
+                    createdAtMillis = System.currentTimeMillis()
+                )
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleShoppingItem(id: String, checked: Boolean): Result<Unit> {
+        return try {
+            dao.updateShoppingItemChecked(id, checked)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteShoppingItem(id: String): Result<Unit> {
+        return try {
+            dao.deleteShoppingItemById(id)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun clearCheckedShoppingItems(): Result<Unit> {
+        return try {
+            dao.deleteCheckedShoppingItems()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun clearAllShoppingItems(): Result<Unit> {
+        return try {
+            dao.deleteAllShoppingItems()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

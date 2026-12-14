@@ -1,0 +1,155 @@
+package com.example
+
+import com.example.data.CookingIngredientDensity
+import com.example.data.KitchenToolsEngine
+import com.example.data.KitchenUnit
+import com.example.data.Recipe
+import com.example.data.RecipeBackupCodec
+import com.example.data.RecipeCategory
+import com.example.data.RecipeDifficulty
+import com.example.data.RecipeMealPlanSelection
+import com.example.data.RecipeTextImporter
+import com.example.data.ShoppingListEngine
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class RecipeToolsTest {
+
+    @Test
+    fun parseStructuredAiPromptOutput() {
+        val text = """
+            菜名：可乐鸡翅
+            简介：色泽红亮、咸甜适口，孩子最爱的家常硬菜。
+            分类：家常小炒
+            难度：新手友好
+            用时：30
+            份量：3
+
+            食材：
+            - 鸡翅中 12个
+            - 可乐 330ml
+            - 生抽 2勺
+            - 老抽 0.5勺
+
+            步骤：
+            1. 鸡翅两面划刀，冷水下锅加料酒焯水 3 分钟捞出沥干。
+            2. 少油煎至两面金黄，倒入可乐与生抽中小火焖煮 15 分钟。
+            3. 大火收汁 3 分钟至浓稠挂壁即可出锅。
+
+            私房秘诀：
+            最后收汁时不停翻动，防止糖分焦糊。
+        """.trimIndent()
+
+        val draft = RecipeTextImporter.parse(text)
+        assertNotNull(draft)
+        assertEquals("可乐鸡翅", draft!!.title)
+        assertEquals(RecipeCategory.HOME_COOKING, draft.category)
+        assertEquals(RecipeDifficulty.EASY, draft.difficulty)
+        assertEquals(30, draft.cookTimeMinutes)
+        assertEquals(3, draft.servings)
+        assertEquals(4, draft.ingredients.size)
+        assertEquals(3, draft.steps.size)
+        assertTrue(draft.keyTips.contains("不停翻动"))
+    }
+
+    @Test
+    fun parseMarkdownAndSocialNotes() {
+        val text = """
+            # 番茄肥牛锅
+            【用时】25分钟
+            【份量】2-3人份
+            【食材】
+            • 肥牛卷 300g
+            • 番茄 2个
+            • 金针菇 1把
+            【做法】
+            1、番茄去皮切丁，炒出浓稠番茄汁。
+            2、加热水煮沸 5 分钟后下金针菇和肥牛卷，煮熟即可。
+            【小贴士】肥牛提前焯水去浮沫更清亮。
+        """.trimIndent()
+
+        val draft = RecipeTextImporter.parse(text)
+        assertNotNull(draft)
+        assertEquals("番茄肥牛锅", draft!!.title)
+        assertEquals(25, draft.cookTimeMinutes)
+        assertEquals(3, draft.servings)
+        assertEquals(3, draft.ingredients.size)
+        assertEquals(2, draft.steps.size)
+        assertTrue(draft.keyTips.contains("焯水"))
+    }
+
+    @Test
+    fun kitchenEngineScalesIngredientsAndExtractsTimers() {
+        val scaled = KitchenToolsEngine.scaleIngredientLine("五花肉 500g，切成 2cm 见方", 1.5)
+        assertTrue(scaled.contains("750g"))
+        assertTrue(scaled.contains("2cm"))
+
+        val timers = KitchenToolsEngine.extractStepTimers("先大火煮沸 3 分钟，再转小火慢炖半小时")
+        assertEquals(setOf(180, 1800), timers.map { it.totalSeconds }.toSet())
+
+        val converted = KitchenToolsEngine.convertUnit(
+            amount = 2.0,
+            fromUnit = KitchenUnit.TABLESPOON,
+            density = CookingIngredientDensity.WATER
+        )
+        val grams = converted.first { it.unit == KitchenUnit.GRAM }.formattedValue
+        assertEquals("30", grams)
+    }
+
+    @Test
+    fun shoppingListEngineMergesDuplicateIngredientsAcrossDishes() {
+        val braised = Recipe(
+            id = "r1",
+            title = "红烧肉",
+            servings = 2,
+            ingredients = listOf("五花肉 500g", "生抽 2勺 · 料酒 2勺")
+        )
+        val shrimp = Recipe(
+            id = "r2",
+            title = "蒜蓉蒸虾",
+            servings = 2,
+            ingredients = listOf("基围虾 12只", "生抽 1勺")
+        )
+
+        val merged = ShoppingListEngine.buildMergedItems(
+            listOf(
+                RecipeMealPlanSelection(braised, targetServings = 4), // 2x -> 生抽 4勺, 五花肉 1000g
+                RecipeMealPlanSelection(shrimp, targetServings = 2)   // 1x -> 生抽 1勺
+            )
+        )
+
+        val soy = merged.firstOrNull { it.name == "生抽" }
+        assertNotNull(soy)
+        assertEquals("5勺", soy!!.amountLabel)
+        assertEquals("红烧肉、蒜蓉蒸虾", soy.sourceDishes)
+
+        val pork = merged.firstOrNull { it.name == "五花肉" }
+        assertNotNull(pork)
+        assertEquals("1000g", pork!!.amountLabel)
+    }
+
+    @Test
+    fun shareTextRoundTripsBackIntoRecipeTextImporter() {
+        val original = Recipe(
+            id = "r1",
+            title = "香煎三文鱼",
+            category = RecipeCategory.QUICK_MEAL.name,
+            difficulty = RecipeDifficulty.EASY.name,
+            cookTimeMinutes = 15,
+            servings = 2,
+            summary = "外酥里嫩，黑椒柠檬清香。",
+            ingredients = listOf("三文鱼 200g", "黄油 10g"),
+            steps = listOf("厨房纸吸干表面水分，两面撒盐和黑胡椒。", "中小火每面煎 2 分钟至金黄即可。"),
+            keyTips = "鱼皮朝下先煎出油脂更香脆。"
+        )
+        val shared = RecipeBackupCodec.formatRecipeForShare(original, targetServings = 4)
+        val reimported = RecipeTextImporter.parse(shared)
+        assertNotNull(reimported)
+        assertEquals("香煎三文鱼", reimported!!.title)
+        assertEquals(4, reimported.servings)
+        assertTrue(reimported.ingredients.any { it.contains("400g") })
+        assertEquals(2, reimported.steps.size)
+    }
+}

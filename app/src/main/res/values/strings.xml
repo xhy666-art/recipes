@@ -4,8 +4,20 @@
 
     <!-- Navigation -->
     <string name="nav_recipes">私房菜谱</string>
+    <string name="nav_kitchen">厨房实战</string>
     <string name="nav_reviews">厨艺复盘</string>
     <string name="nav_profile">厨房档案</string>
+
+    <!-- Kitchen Toolkit & Focus Mode -->
+    <string name="kitchen_title">厨房实战工具箱</string>
+    <string name="kitchen_subtitle">多灶锁屏计时、一桌菜买菜清单与份量换算</string>
+    <string name="kitchen_tab_timers">多路计时</string>
+    <string name="kitchen_tab_shopping">买菜清单</string>
+    <string name="kitchen_tab_converter">份量换算</string>
+    <string name="kitchen_start_focus">进入专注烹饪</string>
+    <string name="kitchen_add_timer">新建计时器</string>
+    <string name="kitchen_keep_screen_on">屏幕常亮</string>
+    <string name="kitchen_finish_and_review">出锅 · 写复盘</string>
 
     <!-- Common Actions -->
     <string name="action_back">返回</string>
@@ -27,7 +39,17 @@
     <string name="recipes_empty_body">无需登录，直接记下你的第一道拿手菜，或先导入两道经典模板体验复盘功能。</string>
     <string name="recipes_create_first">写下第一道私房菜</string>
     <string name="recipes_import_templates">导入 2 道示例模板</string>
+    <string name="recipes_import_from_text">AI / 粘贴导入菜谱</string>
     <string name="recipes_no_match">没有找到符合条件的菜谱</string>
+
+    <!-- Recipe Text / AI Import -->
+    <string name="import_title">AI / 文本一键导入</string>
+    <string name="import_subtitle">把视频发给常用 AI 提取菜谱，或复制下厨房/小红书文字，粘贴即可自动拆解。</string>
+    <string name="import_copy_prompt_cta">一键复制给 AI 的提取提示词</string>
+    <string name="import_prompt_copied">已复制提示词，去发给豆包 / Gemini / ChatGPT 吧</string>
+    <string name="import_paste_clipboard">从剪贴板一键粘贴</string>
+    <string name="import_direct_save">直接保存到菜谱</string>
+    <string name="import_open_in_editor">进编辑器微调</string>
 
     <!-- Recipe Detail -->
     <string name="detail_golden_tips">私房秘诀 · 迭代沉淀</string>

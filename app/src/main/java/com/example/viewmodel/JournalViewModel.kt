@@ -1,15 +1,22 @@
 package com.example.viewmodel
 
+import android.content.Context
+import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.CookingLog
 import com.example.data.CookingLogDraft
 import com.example.data.Recipe
+import com.example.data.RecipeBackupCodec
 import com.example.data.RecipeCategory
 import com.example.data.RecipeDraft
+import com.example.data.RecipeMealPlanSelection
 import com.example.data.RecipeRepository
+import com.example.data.ShoppingItem
+import com.example.data.ShoppingListEngine
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -21,6 +28,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 sealed interface UiState<out T> {
     data object Loading : UiState<Nothing>
@@ -35,6 +43,7 @@ enum class RecipeSortMode(val label: String) {
 }
 
 class JournalViewModel(
+    appContext: Context,
     private val repository: RecipeRepository
 ) : ViewModel() {
 
@@ -84,6 +93,38 @@ class JournalViewModel(
 
     private val _snackbarMessages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val snackbarMessages: SharedFlow<String> = _snackbarMessages.asSharedFlow()
+
+    val shoppingItems: StateFlow<List<ShoppingItem>> = repository.observeShoppingItems()
+        .catch { error ->
+            if (error is CancellationException) throw error
+            Log.w(TAG, "Error observing shopping items", error)
+            emit(emptyList())
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = emptyList()
+        )
+
+    val timerController = KitchenTimerController(appContext.applicationContext, viewModelScope)
+    val kitchenTimers: StateFlow<List<KitchenTimer>> = timerController.timers
+    val timerFinishedEvents: SharedFlow<KitchenTimer> = timerController.finishedEvents
+
+    private val _pendingImportedDraft = MutableStateFlow<RecipeDraft?>(null)
+    val pendingImportedDraft: StateFlow<RecipeDraft?> = _pendingImportedDraft.asStateFlow()
+
+    fun stageImportedDraft(draft: RecipeDraft) {
+        _pendingImportedDraft.value = draft
+    }
+
+    fun clearPendingImportedDraft() {
+        _pendingImportedDraft.value = null
+    }
+
+    fun startQuickTimer(label: String, totalSeconds: Int) {
+        timerController.addTimer(label = label, totalSeconds = totalSeconds, autoStart = true)
+        _snackbarMessages.tryEmit("已启动计时：$label")
+    }
 
     fun updateSearchQuery(query: String) {
         _searchQuery.value = query
@@ -197,6 +238,127 @@ class JournalViewModel(
                 _snackbarMessages.tryEmit("已导入 2 道经典私房菜谱模板")
             }.onFailure { err ->
                 _snackbarMessages.tryEmit(err.localizedMessage ?: "导入模板失败，请重试")
+            }
+        }
+    }
+
+    fun emitMessage(message: String) {
+        _snackbarMessages.tryEmit(message)
+    }
+
+    fun generateShoppingList(
+        selections: List<RecipeMealPlanSelection>,
+        replaceExisting: Boolean
+    ) {
+        if (selections.isEmpty()) return
+        viewModelScope.launch {
+            val merged = ShoppingListEngine.buildMergedItems(selections)
+            repository.addShoppingItems(merged, replaceExisting = replaceExisting)
+                .onSuccess { count ->
+                    _snackbarMessages.tryEmit(
+                        if (replaceExisting) {
+                            "已重新生成买菜清单，共 $count 项食材"
+                        } else {
+                            "已将 ${selections.size} 道菜的 $count 项食材加入买菜清单"
+                        }
+                    )
+                }
+                .onFailure { err ->
+                    _snackbarMessages.tryEmit(err.localizedMessage ?: "生成买菜清单失败")
+                }
+        }
+    }
+
+    fun addSingleRecipeToShoppingList(recipe: Recipe, targetServings: Int) {
+        generateShoppingList(
+            selections = listOf(RecipeMealPlanSelection(recipe, targetServings)),
+            replaceExisting = false
+        )
+    }
+
+    fun addManualShoppingItem(name: String, amountLabel: String) {
+        viewModelScope.launch {
+            repository.addManualShoppingItem(name, amountLabel)
+                .onFailure { err ->
+                    _snackbarMessages.tryEmit(err.localizedMessage ?: "添加采购项失败")
+                }
+        }
+    }
+
+    fun toggleShoppingItem(item: ShoppingItem) {
+        viewModelScope.launch {
+            repository.toggleShoppingItem(item.id, !item.checked)
+        }
+    }
+
+    fun deleteShoppingItem(id: String) {
+        viewModelScope.launch {
+            repository.deleteShoppingItem(id)
+        }
+    }
+
+    fun clearCheckedShoppingItems() {
+        viewModelScope.launch {
+            repository.clearCheckedShoppingItems()
+                .onSuccess { _snackbarMessages.tryEmit("已清除已买齐的项目") }
+        }
+    }
+
+    fun clearAllShoppingItems() {
+        viewModelScope.launch {
+            repository.clearAllShoppingItems()
+                .onSuccess { _snackbarMessages.tryEmit("买菜清单已清空") }
+        }
+    }
+
+    fun exportBackupToUri(
+        context: Context,
+        uri: Uri,
+        recipes: List<Recipe>,
+        logs: List<CookingLog>
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val json = RecipeBackupCodec.exportToJson(recipes, logs)
+                    context.contentResolver.openOutputStream(uri)?.use { stream ->
+                        stream.write(json.toByteArray(Charsets.UTF_8))
+                        stream.flush()
+                    } ?: error("无法写入所选备份文件")
+                }
+            }
+            _isBusy.value = false
+            result.onSuccess {
+                _snackbarMessages.tryEmit("已成功导出 ${recipes.size} 道菜谱与 ${logs.size} 条复盘备份")
+            }.onFailure { err ->
+                _snackbarMessages.tryEmit(err.localizedMessage ?: "导出备份失败，请重试")
+            }
+        }
+    }
+
+    fun restoreBackupFromUri(context: Context, uri: Uri) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val readAndParse = withContext(Dispatchers.IO) {
+                runCatching {
+                    val raw = context.contentResolver.openInputStream(uri)?.use { stream ->
+                        stream.bufferedReader(Charsets.UTF_8).readText()
+                    } ?: error("无法读取所选备份文件")
+                    RecipeBackupCodec.parseBackupJson(raw).getOrThrow()
+                }
+            }
+            val result = readAndParse.fold(
+                onSuccess = { payload -> repository.restoreBackup(payload) },
+                onFailure = { Result.failure(it) }
+            )
+            _isBusy.value = false
+            result.onSuccess { summary ->
+                _snackbarMessages.tryEmit(
+                    "恢复成功：已同步 ${summary.recipeCount} 道菜谱与 ${summary.logCount} 条复盘"
+                )
+            }.onFailure { err ->
+                _snackbarMessages.tryEmit(err.localizedMessage ?: "恢复失败，请确认是私房味记备份文件")
             }
         }
     }

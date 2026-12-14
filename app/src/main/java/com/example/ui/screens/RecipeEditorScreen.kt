@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -41,6 +42,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -72,46 +74,67 @@ import kotlinx.coroutines.launch
 @Composable
 fun RecipeEditorScreen(
     existingRecipe: Recipe?,
+    initialDraft: RecipeDraft? = null,
     isBusy: Boolean,
     onBack: () -> Unit,
-    onSave: (RecipeDraft) -> Unit
+    onSave: (RecipeDraft) -> Unit,
+    onOpenImportScreen: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val seedKey = existingRecipe?.id ?: initialDraft?.hashCode()
 
-    var title by remember(existingRecipe?.id) { mutableStateOf(existingRecipe?.title ?: "") }
-    var summary by remember(existingRecipe?.id) { mutableStateOf(existingRecipe?.summary ?: "") }
-    var category by remember(existingRecipe?.id) {
-        mutableStateOf(existingRecipe?.categoryEnum() ?: RecipeCategory.HOME_COOKING)
+    var title by remember(seedKey) {
+        mutableStateOf(existingRecipe?.title ?: initialDraft?.title ?: "")
     }
-    var difficulty by remember(existingRecipe?.id) {
-        mutableStateOf(existingRecipe?.difficultyEnum() ?: RecipeDifficulty.MEDIUM)
+    var summary by remember(seedKey) {
+        mutableStateOf(existingRecipe?.summary ?: initialDraft?.summary ?: "")
     }
-    var cookTimeText by remember(existingRecipe?.id) {
-        mutableStateOf((existingRecipe?.cookTimeMinutes ?: 30L).toString())
+    var category by remember(seedKey) {
+        mutableStateOf(
+            existingRecipe?.categoryEnum() ?: initialDraft?.category ?: RecipeCategory.HOME_COOKING
+        )
     }
-    var servingsText by remember(existingRecipe?.id) {
-        mutableStateOf((existingRecipe?.servings ?: 2L).toString())
+    var difficulty by remember(seedKey) {
+        mutableStateOf(
+            existingRecipe?.difficultyEnum() ?: initialDraft?.difficulty ?: RecipeDifficulty.MEDIUM
+        )
     }
-    var keyTips by remember(existingRecipe?.id) { mutableStateOf(existingRecipe?.keyTips ?: "") }
-    var favorite by remember(existingRecipe?.id) { mutableStateOf(existingRecipe?.favorite ?: false) }
-    var coverPreset by remember(existingRecipe?.id) {
-        mutableStateOf(existingRecipe?.coverPresetEnum() ?: CoverPreset.BRAISED)
+    var cookTimeText by remember(seedKey) {
+        mutableStateOf(
+            (existingRecipe?.cookTimeMinutes?.toInt() ?: initialDraft?.cookTimeMinutes ?: 30).toString()
+        )
     }
-    var coverImageBase64 by remember(existingRecipe?.id) {
-        mutableStateOf(existingRecipe?.coverImageBase64)
+    var servingsText by remember(seedKey) {
+        mutableStateOf(
+            (existingRecipe?.servings?.toInt() ?: initialDraft?.servings ?: 2).toString()
+        )
+    }
+    var keyTips by remember(seedKey) {
+        mutableStateOf(existingRecipe?.keyTips ?: initialDraft?.keyTips ?: "")
+    }
+    var favorite by remember(seedKey) {
+        mutableStateOf(existingRecipe?.favorite ?: initialDraft?.favorite ?: false)
+    }
+    var coverPreset by remember(seedKey) {
+        mutableStateOf(
+            existingRecipe?.coverPresetEnum() ?: initialDraft?.coverPreset ?: CoverPreset.BRAISED
+        )
+    }
+    var coverImageBase64 by remember(seedKey) {
+        mutableStateOf(existingRecipe?.coverImageBase64 ?: initialDraft?.coverImageBase64)
     }
     var titleError by remember { mutableStateOf<String?>(null) }
 
-    val ingredients = remember(existingRecipe?.id) {
+    val ingredients = remember(seedKey) {
         mutableStateListOf<String>().apply {
-            val seed = existingRecipe?.ingredients.orEmpty()
+            val seed = existingRecipe?.ingredients ?: initialDraft?.ingredients.orEmpty()
             if (seed.isEmpty()) add("") else addAll(seed)
         }
     }
-    val steps = remember(existingRecipe?.id) {
+    val steps = remember(seedKey) {
         mutableStateListOf<String>().apply {
-            val seed = existingRecipe?.steps.orEmpty()
+            val seed = existingRecipe?.steps ?: initialDraft?.steps.orEmpty()
             if (seed.isEmpty()) add("") else addAll(seed)
         }
     }
@@ -153,6 +176,22 @@ fun RecipeEditorScreen(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = stringResource(R.string.action_back)
                         )
+                    }
+                },
+                actions = {
+                    if (existingRecipe == null && onOpenImportScreen != null) {
+                        TextButton(
+                            onClick = onOpenImportScreen,
+                            modifier = Modifier.testTag("editor_open_import_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentPaste,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("粘贴导入")
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
