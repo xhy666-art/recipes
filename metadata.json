@@ -1,0 +1,6 @@
+{
+  "name": "私房味记",
+  "description": "免登录、离线可用的私房菜谱手账与厨艺复盘应用，在本机记录拿手好菜、成品美图与每次试做的火候调味心得。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

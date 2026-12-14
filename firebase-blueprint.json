@@ -1,0 +1,198 @@
+{
+  "entities": {
+    "Recipe": {
+      "title": "Recipe",
+      "description": "A personal signature recipe stored in the user's private culinary journal.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated owner UID matching the parent user path."
+        },
+        "title": {
+          "type": "string",
+          "description": "Recipe title (1-80 chars)."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["HOME_COOKING", "BAKING", "SOUP", "QUICK_MEAL", "SAUCE", "DESSERT", "OTHER"],
+          "description": "Culinary category enum."
+        },
+        "difficulty": {
+          "type": "string",
+          "enum": ["EASY", "MEDIUM", "CHEF"],
+          "description": "Difficulty level enum."
+        },
+        "cookTimeMinutes": {
+          "type": "integer",
+          "description": "Estimated cooking time in minutes (1-1440)."
+        },
+        "servings": {
+          "type": "integer",
+          "description": "Default number of servings (1-50)."
+        },
+        "summary": {
+          "type": "string",
+          "description": "Brief flavor profile or origin note (0-300 chars)."
+        },
+        "ingredients": {
+          "type": "array",
+          "description": "Bounded list of ingredient lines (max 50 items)."
+        },
+        "steps": {
+          "type": "array",
+          "description": "Bounded list of preparation steps (max 40 items)."
+        },
+        "keyTips": {
+          "type": "string",
+          "description": "Consolidated golden cooking tips learned across iterations (0-500 chars)."
+        },
+        "favorite": {
+          "type": "boolean",
+          "description": "Whether the recipe is starred as a signature dish."
+        },
+        "cookCount": {
+          "type": "integer",
+          "description": "Total number of logged cooking attempts (0-10000)."
+        },
+        "bestRating": {
+          "type": "integer",
+          "description": "Highest rating achieved (0-5)."
+        },
+        "latestRating": {
+          "type": "integer",
+          "description": "Most recent cooking attempt rating (0-5)."
+        },
+        "coverPreset": {
+          "type": "string",
+          "enum": ["NONE", "BRAISED", "TOMATO", "KITCHEN"],
+          "description": "Bundled editorial artwork preset."
+        },
+        "coverImageBase64": {
+          "type": "string",
+          "description": "Optional compressed JPEG base64 thumbnail from Photo Picker (<= 90000 chars)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable creation timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last modification timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "title",
+        "category",
+        "difficulty",
+        "cookTimeMinutes",
+        "servings",
+        "summary",
+        "ingredients",
+        "steps",
+        "keyTips",
+        "favorite",
+        "cookCount",
+        "bestRating",
+        "latestRating",
+        "coverPreset",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CookingLog": {
+      "title": "CookingLog",
+      "description": "A cooking session review capturing heat control, seasoning feedback, and next-time adjustments.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated owner UID matching the parent user path."
+        },
+        "recipeId": {
+          "type": "string",
+          "description": "Document ID of the associated Recipe."
+        },
+        "recipeTitle": {
+          "type": "string",
+          "description": "Denormalized recipe title for timeline rendering (1-80 chars)."
+        },
+        "attemptNumber": {
+          "type": "integer",
+          "description": "Sequential attempt counter for this dish (1-10000)."
+        },
+        "rating": {
+          "type": "integer",
+          "description": "Taste & outcome rating from 1 to 5."
+        },
+        "heatControl": {
+          "type": "string",
+          "enum": ["UNDERCOOKED", "JUST_RIGHT", "OVERCOOKED"],
+          "description": "Heat/doneness assessment."
+        },
+        "seasoningBalance": {
+          "type": "string",
+          "enum": ["TOO_BLAND", "JUST_RIGHT", "TOO_SALTY", "TOO_SWEET", "TOO_SPICY"],
+          "description": "Seasoning balance assessment."
+        },
+        "whatWorked": {
+          "type": "string",
+          "description": "Highlights that turned out well (0-400 chars)."
+        },
+        "nextAdjustment": {
+          "type": "string",
+          "description": "Actionable tweak for the next cook (0-400 chars)."
+        },
+        "photoBase64": {
+          "type": "string",
+          "description": "Optional compressed JPEG base64 dish photo for this attempt (<= 90000 chars)."
+        },
+        "appliedToRecipe": {
+          "type": "boolean",
+          "description": "Whether nextAdjustment has been promoted into the recipe's keyTips."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable creation timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last modification timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "recipeId",
+        "recipeTitle",
+        "attemptNumber",
+        "rating",
+        "heatControl",
+        "seasoningBalance",
+        "whatWorked",
+        "nextAdjustment",
+        "appliedToRecipe",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/recipes/{recipeId}": {
+      "schema": {
+        "$ref": "#/entities/Recipe"
+      },
+      "description": "Private collection of user-authored signature recipes."
+    },
+    "/users/{userId}/cooking_logs/{logId}": {
+      "schema": {
+        "$ref": "#/entities/CookingLog"
+      },
+      "description": "Private chronological journal of cooking session reviews linked to user recipes."
+    }
+  }
+}

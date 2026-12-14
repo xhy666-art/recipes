@@ -1,0 +1,165 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default-deny all unmatched paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Hardened reusable primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // Recipe schema validation helper
+    function isValidRecipe(data, userId) {
+      return data.userId is string &&
+             data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.userId == userId &&
+             data.userId == request.auth.uid &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+             data.category in ['HOME_COOKING', 'BAKING', 'SOUP', 'QUICK_MEAL', 'SAUCE', 'DESSERT', 'OTHER'] &&
+             data.difficulty in ['EASY', 'MEDIUM', 'CHEF'] &&
+             data.cookTimeMinutes is int && data.cookTimeMinutes >= 1 && data.cookTimeMinutes <= 1440 &&
+             data.servings is int && data.servings >= 1 && data.servings <= 50 &&
+             data.summary is string && data.summary.size() <= 300 &&
+             data.ingredients is list && data.ingredients.size() <= 50 &&
+             (data.ingredients.size() == 0 || data.ingredients[0] is string) &&
+             data.steps is list && data.steps.size() <= 40 &&
+             (data.steps.size() == 0 || data.steps[0] is string) &&
+             data.keyTips is string && data.keyTips.size() <= 500 &&
+             data.favorite is bool &&
+             data.cookCount is int && data.cookCount >= 0 && data.cookCount <= 10000 &&
+             data.bestRating is int && data.bestRating >= 0 && data.bestRating <= 5 &&
+             data.latestRating is int && data.latestRating >= 0 && data.latestRating <= 5 &&
+             data.coverPreset in ['NONE', 'BRAISED', 'TOMATO', 'KITCHEN'] &&
+             (!('coverImageBase64' in data) || data.coverImageBase64 == null || (data.coverImageBase64 is string && data.coverImageBase64.size() <= 90000)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // CookingLog schema validation helper
+    function isValidCookingLog(data, userId) {
+      return data.userId is string &&
+             data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.userId == userId &&
+             data.userId == request.auth.uid &&
+             isValidId(data.recipeId) &&
+             data.recipeTitle is string && data.recipeTitle.size() >= 1 && data.recipeTitle.size() <= 80 &&
+             data.attemptNumber is int && data.attemptNumber >= 1 && data.attemptNumber <= 10000 &&
+             data.rating is int && data.rating >= 1 && data.rating <= 5 &&
+             data.heatControl in ['UNDERCOOKED', 'JUST_RIGHT', 'OVERCOOKED'] &&
+             data.seasoningBalance in ['TOO_BLAND', 'JUST_RIGHT', 'TOO_SALTY', 'TOO_SWEET', 'TOO_SPICY'] &&
+             data.whatWorked is string && data.whatWorked.size() <= 400 &&
+             data.nextAdjustment is string && data.nextAdjustment.size() <= 400 &&
+             (!('photoBase64' in data) || data.photoBase64 == null || (data.photoBase64 is string && data.photoBase64.size() <= 90000)) &&
+             data.appliedToRecipe is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // User-scoped recipes subcollection
+    match /users/{userId}/recipes/{recipeId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(recipeId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(recipeId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'title', 'category', 'difficulty', 'cookTimeMinutes',
+                         'servings', 'summary', 'ingredients', 'steps', 'keyTips',
+                         'favorite', 'cookCount', 'bestRating', 'latestRating',
+                         'coverPreset', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'title', 'category', 'difficulty', 'cookTimeMinutes',
+                         'servings', 'summary', 'ingredients', 'steps', 'keyTips',
+                         'favorite', 'cookCount', 'bestRating', 'latestRating',
+                         'coverPreset', 'coverImageBase64', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidRecipe(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(recipeId) &&
+                       isValidRecipe(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         // Action 1: Toggle favorite
+                         incoming().diff(existing()).affectedKeys().hasOnly(['favorite', 'updatedAt']) ||
+                         // Action 2: Record cooking stats + promote golden tips
+                         incoming().diff(existing()).affectedKeys().hasOnly(['cookCount', 'bestRating', 'latestRating', 'keyTips', 'updatedAt']) ||
+                         // Action 3: Record cooking stats only
+                         incoming().diff(existing()).affectedKeys().hasOnly(['cookCount', 'bestRating', 'latestRating', 'updatedAt']) ||
+                         // Action 4: Promote golden tip from a review log
+                         incoming().diff(existing()).affectedKeys().hasOnly(['keyTips', 'updatedAt']) ||
+                         // Action 5: Full recipe edit
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'title', 'category', 'difficulty', 'cookTimeMinutes', 'servings',
+                           'summary', 'ingredients', 'steps', 'keyTips', 'favorite',
+                           'coverPreset', 'coverImageBase64', 'updatedAt'
+                         ])
+                       );
+
+      allow delete: if isOwner(userId) && isValidId(recipeId);
+    }
+
+    // User-scoped cooking review logs subcollection
+    match /users/{userId}/cooking_logs/{logId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(logId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(logId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'recipeId', 'recipeTitle', 'attemptNumber', 'rating',
+                         'heatControl', 'seasoningBalance', 'whatWorked', 'nextAdjustment',
+                         'appliedToRecipe', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'recipeId', 'recipeTitle', 'attemptNumber', 'rating',
+                         'heatControl', 'seasoningBalance', 'whatWorked', 'nextAdjustment',
+                         'photoBase64', 'appliedToRecipe', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidCookingLog(incoming(), userId) &&
+                       exists(/databases/$(database)/documents/users/$(userId)/recipes/$(incoming().recipeId));
+
+      allow update: if isOwner(userId) &&
+                       isValidId(logId) &&
+                       isValidCookingLog(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().recipeId == existing().recipeId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         // Action 1: Mark tip as applied to recipe
+                         incoming().diff(existing()).affectedKeys().hasOnly(['appliedToRecipe', 'updatedAt']) ||
+                         // Action 2: Sync recipe title rename
+                         incoming().diff(existing()).affectedKeys().hasOnly(['recipeTitle', 'updatedAt']) ||
+                         // Action 3: Edit cooking review details
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'rating', 'heatControl', 'seasoningBalance', 'whatWorked',
+                           'nextAdjustment', 'photoBase64', 'appliedToRecipe', 'updatedAt'
+                         ])
+                       );
+
+      allow delete: if isOwner(userId) && isValidId(logId);
+    }
+  }
+}

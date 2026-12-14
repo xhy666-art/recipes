@@ -1,0 +1,91 @@
+<resources>
+    <string name="app_name">私房味记</string>
+    <string name="app_tagline">私房菜谱手账 · 每次下厨都更拿手</string>
+
+    <!-- Navigation -->
+    <string name="nav_recipes">私房菜谱</string>
+    <string name="nav_reviews">厨艺复盘</string>
+    <string name="nav_profile">厨房档案</string>
+
+    <!-- Common Actions -->
+    <string name="action_back">返回</string>
+    <string name="action_save">保存</string>
+    <string name="action_cancel">取消</string>
+    <string name="action_delete">删除</string>
+    <string name="action_edit">编辑</string>
+    <string name="action_retry">重试</string>
+    <string name="action_confirm">确认</string>
+    <string name="action_add_recipe">记菜谱</string>
+    <string name="action_add_review">写复盘</string>
+
+    <!-- Recipe Book -->
+    <string name="recipes_header_subtitle">你的私人风味档案</string>
+    <string name="recipes_search_hint">搜索菜名、食材或私房秘诀…</string>
+    <string name="recipes_filter_all">全部</string>
+    <string name="recipes_filter_favorites">仅看拿手</string>
+    <string name="recipes_empty_title">厨房手账还是空白的</string>
+    <string name="recipes_empty_body">无需登录，直接记下你的第一道拿手菜，或先导入两道经典模板体验复盘功能。</string>
+    <string name="recipes_create_first">写下第一道私房菜</string>
+    <string name="recipes_import_templates">导入 2 道示例模板</string>
+    <string name="recipes_no_match">没有找到符合条件的菜谱</string>
+
+    <!-- Recipe Detail -->
+    <string name="detail_golden_tips">私房秘诀 · 迭代沉淀</string>
+    <string name="detail_ingredients">准备食材</string>
+    <string name="detail_steps">烹饪步骤</string>
+    <string name="detail_history">试做复盘轨迹</string>
+    <string name="detail_history_empty">还没有试做记录，做完这道菜后记得来复盘火候与调味！</string>
+    <string name="detail_log_cooking">记录本次试做复盘</string>
+    <string name="detail_delete_title">删除这道菜谱？</string>
+    <string name="detail_delete_body">删除后该菜谱及其关联的试做复盘记录都将从本机移除，且无法恢复。</string>
+
+    <!-- Recipe Editor -->
+    <string name="editor_new_recipe_title">新建私房菜谱</string>
+    <string name="editor_edit_recipe_title">编辑私房菜谱</string>
+    <string name="editor_pick_photo">从相册选成品图</string>
+    <string name="editor_clear_photo">清除照片</string>
+    <string name="editor_title_label">菜谱名称 *</string>
+    <string name="editor_title_hint">例如：秘制焦糖红烧肉</string>
+    <string name="editor_summary_label">风味简介 / 灵感来源</string>
+    <string name="editor_summary_hint">例如：外婆传下来的做法，肥而不腻</string>
+    <string name="editor_category_label">菜品分类</string>
+    <string name="editor_difficulty_label">制作难度</string>
+    <string name="editor_time_label">用时（分钟）</string>
+    <string name="editor_servings_label">份量（人份）</string>
+    <string name="editor_ingredients_label">食材与用量</string>
+    <string name="editor_ingredient_hint">例如：五花肉 500g</string>
+    <string name="editor_add_ingredient">添加食材</string>
+    <string name="editor_steps_label">关键步骤</string>
+    <string name="editor_step_hint">描述这一步的火候或操作…</string>
+    <string name="editor_add_step">添加步骤</string>
+    <string name="editor_tips_label">当前私房秘诀</string>
+    <string name="editor_tips_hint">例如：冰糖炒至琥珀色起泡立刻下肉</string>
+
+    <!-- Review Timeline & Editor -->
+    <string name="reviews_header_title">厨艺复盘日志</string>
+    <string name="reviews_header_subtitle">每一次微调，都让味道更接近完美</string>
+    <string name="reviews_filter_pending">待同步改进</string>
+    <string name="reviews_empty_title">还没有试做复盘记录</string>
+    <string name="reviews_empty_body">下次下厨后记下火候、咸淡和改进想法，再也不会忘记“上次少放了什么”。</string>
+    <string name="reviews_promote_tip">同步到菜谱秘诀</string>
+    <string name="reviews_promoted_badge">已沉淀至菜谱</string>
+    <string name="review_editor_title">记录本次厨艺复盘</string>
+    <string name="review_select_recipe">选择复盘菜谱 *</string>
+    <string name="review_rating_label">本次成品评分</string>
+    <string name="review_heat_label">火候掌控</string>
+    <string name="review_seasoning_label">调味平衡</string>
+    <string name="review_what_worked_label">本次亮点（做得好的地方）</string>
+    <string name="review_what_worked_hint">例如：收汁浓稠挂壁，葱香很足</string>
+    <string name="review_next_adjustment_label">下次微调计划</string>
+    <string name="review_next_adjustment_hint">例如：下次盐少放半勺，小火多焖 5 分钟</string>
+    <string name="review_sync_tips_switch">同步将“下次微调”追加到菜谱秘诀</string>
+    <string name="review_pick_photo">添加本次成品照（可选）</string>
+
+    <!-- Profile & Stats -->
+    <string name="profile_title">我的厨房档案</string>
+    <string name="profile_local_chef_title">我的私房厨房</string>
+    <string name="profile_local_storage_desc">菜谱与复盘记录保存在本机，免登录、离线随时可用。</string>
+    <string name="profile_offline_badge">本机离线保存 · 免登录</string>
+    <string name="profile_category_dist">私房菜系分布</string>
+    <string name="profile_mastery_dishes">高分拿手菜</string>
+</resources>
