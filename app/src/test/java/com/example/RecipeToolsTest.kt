@@ -1,6 +1,7 @@
 package com.example
 
 import com.example.data.CookingIngredientDensity
+import com.example.data.KitchenAppliance
 import com.example.data.KitchenToolsEngine
 import com.example.data.KitchenUnit
 import com.example.data.Recipe
@@ -10,7 +11,10 @@ import com.example.data.RecipeDifficulty
 import com.example.data.RecipeMealPlanSelection
 import com.example.data.RecipeTextImporter
 import com.example.data.ShoppingListEngine
+import com.example.data.SimHeatLevel
+import com.example.data.VirtualKitchenEngine
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -151,5 +155,32 @@ class RecipeToolsTest {
         assertEquals(4, reimported.servings)
         assertTrue(reimported.ingredients.any { it.contains("400g") })
         assertEquals(2, reimported.steps.size)
+    }
+
+    @Test
+    fun virtualKitchenSuggestsApplianceSubstitutionsAndBuildsPlan() {
+        val bakedAndSteamed = Recipe(
+            id = "r_vk",
+            title = "蒜蓉烤鸡翅拼蒸蛋",
+            ingredients = listOf("鸡翅 8个", "蒜蓉 2勺", "鸡蛋 2个"),
+            steps = listOf(
+                "鸡翅洗净划刀，加入蒜蓉腌制 15 分钟备用。",
+                "烤箱预热 200 度上下火烘烤 18 分钟至金黄。",
+                "鸡蛋打散加水，上锅蒸 10 分钟即可出锅。"
+            )
+        )
+
+        val limitedGear = setOf(KitchenAppliance.AIR_FRYER, KitchenAppliance.RICE_COOKER)
+        val fit = VirtualKitchenEngine.analyzeEquipmentFit(bakedAndSteamed, limitedGear)
+        assertFalse(fit.directMatch)
+        assertTrue(fit.substitutions.any { it.requiredDevice == "烤箱" && it.substituteTitle.contains("空气炸锅") })
+        assertTrue(fit.substitutions.any { it.requiredDevice == "蒸锅" && it.substituteTitle.contains("电饭煲") })
+
+        val plan = VirtualKitchenEngine.buildSimulationPlan(bakedAndSteamed, limitedGear)
+        assertEquals(3, plan.size)
+        assertEquals(SimHeatLevel.OFF, plan[0].recommendedHeat)
+        assertTrue(plan[0].stepIngredients.any { it.contains("鸡翅") })
+        assertNotNull(plan[1].equipmentNote)
+        assertNotNull(plan[2].equipmentNote)
     }
 }

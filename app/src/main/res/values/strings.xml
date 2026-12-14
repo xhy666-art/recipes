@@ -18,6 +18,9 @@
     <string name="kitchen_add_timer">新建计时器</string>
     <string name="kitchen_keep_screen_on">屏幕常亮</string>
     <string name="kitchen_finish_and_review">出锅 · 写复盘</string>
+    <string name="virtual_kitchen_title">虚拟厨房 · 模拟演练</string>
+    <string name="virtual_kitchen_subtitle">厨具/食材有限也能先在手机灶台练一遍火候、顺序与极简平替方案</string>
+    <string name="virtual_kitchen_my_gear">配置我的厨具</string>
 
     <!-- Common Actions -->
     <string name="action_back">返回</string>

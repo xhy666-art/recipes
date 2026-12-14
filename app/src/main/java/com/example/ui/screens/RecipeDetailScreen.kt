@@ -40,7 +40,9 @@ import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.SoupKitchen
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.TipsAndUpdates
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -50,6 +52,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -74,9 +77,11 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.CookingLog
+import com.example.data.KitchenAppliance
 import com.example.data.KitchenToolsEngine
 import com.example.data.Recipe
 import com.example.data.RecipeBackupCodec
+import com.example.data.VirtualKitchenEngine
 import com.example.ui.components.CategoryPill
 import com.example.ui.components.RecipeCoverImage
 
@@ -84,11 +89,13 @@ import com.example.ui.components.RecipeCoverImage
 fun RecipeDetailScreen(
     recipe: Recipe?,
     recipeLogs: List<CookingLog>,
+    ownedAppliances: Set<KitchenAppliance>,
     onBack: () -> Unit,
     onEdit: () -> Unit,
     onToggleFavorite: () -> Unit,
     onDelete: () -> Unit,
     onStartFocusMode: () -> Unit,
+    onStartVirtualKitchen: () -> Unit,
     onAddToShoppingList: (Int) -> Unit,
     onAddReview: () -> Unit,
     onPromoteTip: (CookingLog) -> Unit,
@@ -123,6 +130,9 @@ fun RecipeDetailScreen(
     val baseServings = recipe.servings.toInt().coerceAtLeast(1)
     var targetServings by remember(recipe.id, baseServings) { mutableIntStateOf(baseServings) }
     val servingsMultiplier = targetServings.toDouble() / baseServings.toDouble()
+    val equipmentFit = remember(recipe, ownedAppliances) {
+        VirtualKitchenEngine.analyzeEquipmentFit(recipe, ownedAppliances)
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -390,6 +400,101 @@ fun RecipeDetailScreen(
                         value = if (recipe.bestRating > 0) "${recipe.bestRating}.0" else "—",
                         modifier = Modifier.weight(1f)
                     )
+                }
+            }
+
+            // Virtual Kitchen Rehearsal & Appliance Substitution Banner
+            item {
+                Card(
+                    shape = MaterialTheme.shapes.large,
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
+                    ),
+                    border = BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.secondary.copy(alpha = 0.3f)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SoupKitchen,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (equipmentFit.directMatch) {
+                                        "现有厨具可直接做 · 支持虚拟演练"
+                                    } else {
+                                        "检测到 ${equipmentFit.substitutions.size} 项厨具极简平替方案"
+                                    },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "工具/条件有限时，可先在虚拟灶台免费模拟火候与步骤",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = onStartVirtualKitchen,
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier.testTag("detail_start_virtual_kitchen_button")
+                            ) {
+                                Text("模拟演练")
+                            }
+                        }
+
+                        if (equipmentFit.substitutions.isNotEmpty()) {
+                            equipmentFit.substitutions.forEach { sub ->
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+                                    shape = MaterialTheme.shapes.medium,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.Top
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.TipsAndUpdates,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.tertiary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text(
+                                                text = "缺「${sub.requiredDevice}」→ ${sub.substituteTitle}",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                text = sub.guide,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
 

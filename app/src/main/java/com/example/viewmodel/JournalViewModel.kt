@@ -7,6 +7,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.CookingLog
 import com.example.data.CookingLogDraft
+import com.example.data.KitchenAppliance
+import com.example.data.KitchenEquipmentPrefs
 import com.example.data.Recipe
 import com.example.data.RecipeBackupCodec
 import com.example.data.RecipeCategory
@@ -46,6 +48,8 @@ class JournalViewModel(
     appContext: Context,
     private val repository: RecipeRepository
 ) : ViewModel() {
+
+    private val applicationContext = appContext.applicationContext
 
     val recipesState: StateFlow<UiState<List<Recipe>>> = repository.observeRecipes()
         .map<List<Recipe>, UiState<List<Recipe>>> { UiState.Success(it) }
@@ -106,12 +110,22 @@ class JournalViewModel(
             initialValue = emptyList()
         )
 
-    val timerController = KitchenTimerController(appContext.applicationContext, viewModelScope)
+    val timerController = KitchenTimerController(applicationContext, viewModelScope)
     val kitchenTimers: StateFlow<List<KitchenTimer>> = timerController.timers
     val timerFinishedEvents: SharedFlow<KitchenTimer> = timerController.finishedEvents
 
+    private val _ownedAppliances = MutableStateFlow(KitchenEquipmentPrefs.load(applicationContext))
+    val ownedAppliances: StateFlow<Set<KitchenAppliance>> = _ownedAppliances.asStateFlow()
+
     private val _pendingImportedDraft = MutableStateFlow<RecipeDraft?>(null)
     val pendingImportedDraft: StateFlow<RecipeDraft?> = _pendingImportedDraft.asStateFlow()
+
+    fun updateOwnedAppliances(updated: Set<KitchenAppliance>) {
+        val safe = updated.ifEmpty { setOf(KitchenAppliance.ELECTRIC_POT) }
+        KitchenEquipmentPrefs.save(applicationContext, safe)
+        _ownedAppliances.value = safe
+        _snackbarMessages.tryEmit("已保存我的厨具配置（${safe.size} 件），菜谱将自动匹配平替方案")
+    }
 
     fun stageImportedDraft(draft: RecipeDraft) {
         _pendingImportedDraft.value = draft

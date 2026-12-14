@@ -75,6 +75,7 @@ import com.example.ui.screens.RecipeDetailScreen
 import com.example.ui.screens.RecipeEditorScreen
 import com.example.ui.screens.RecipeImportScreen
 import com.example.ui.screens.ReviewTimelineScreen
+import com.example.ui.screens.VirtualKitchenScreen
 import com.example.viewmodel.JournalViewModel
 import com.example.viewmodel.UiState
 import kotlinx.coroutines.delay
@@ -83,6 +84,7 @@ import kotlinx.coroutines.launch
 const val ROUTE_HOME = "home"
 const val ROUTE_RECIPE_DETAIL = "recipe_detail/{recipeId}"
 const val ROUTE_COOKING_FOCUS = "cooking_focus/{recipeId}"
+const val ROUTE_VIRTUAL_KITCHEN = "virtual_kitchen/{recipeId}"
 const val ROUTE_RECIPE_IMPORT = "recipe_import"
 const val ROUTE_RECIPE_EDITOR = "recipe_editor?recipeId={recipeId}"
 const val ROUTE_REVIEW_EDITOR = "review_editor?recipeId={recipeId}"
@@ -126,6 +128,7 @@ fun AppRoot() {
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val kitchenTimers by viewModel.kitchenTimers.collectAsStateWithLifecycle()
     val shoppingItems by viewModel.shoppingItems.collectAsStateWithLifecycle()
+    val ownedAppliances by viewModel.ownedAppliances.collectAsStateWithLifecycle()
     val pendingImportedDraft by viewModel.pendingImportedDraft.collectAsStateWithLifecycle()
 
     val activeTimerCount = remember(kitchenTimers) {
@@ -289,9 +292,14 @@ fun AppRoot() {
                                     recipes = allRecipes,
                                     timers = kitchenTimers,
                                     shoppingItems = shoppingItems,
+                                    ownedAppliances = ownedAppliances,
                                     onStartFocusMode = { recipeId ->
                                         navController.navigate("cooking_focus/$recipeId")
                                     },
+                                    onStartVirtualKitchen = { recipeId ->
+                                        navController.navigate("virtual_kitchen/$recipeId")
+                                    },
+                                    onUpdateAppliances = viewModel::updateOwnedAppliances,
                                     onAddTimer = viewModel::startQuickTimer,
                                     onToggleTimer = viewModel.timerController::toggleTimer,
                                     onAddOneMinute = viewModel.timerController::addOneMinute,
@@ -357,6 +365,7 @@ fun AppRoot() {
             RecipeDetailScreen(
                 recipe = recipe,
                 recipeLogs = recipeLogs,
+                ownedAppliances = ownedAppliances,
                 onBack = { navController.popBackStack() },
                 onEdit = { navController.navigate("recipe_editor?recipeId=$recipeId") },
                 onToggleFavorite = { recipe?.let(viewModel::toggleFavorite) },
@@ -366,6 +375,7 @@ fun AppRoot() {
                     }
                 },
                 onStartFocusMode = { navController.navigate("cooking_focus/$recipeId") },
+                onStartVirtualKitchen = { navController.navigate("virtual_kitchen/$recipeId") },
                 onAddToShoppingList = { servings ->
                     if (recipe != null) {
                         viewModel.addSingleRecipeToShoppingList(recipe, servings)
@@ -401,6 +411,24 @@ fun AppRoot() {
                 onResetTimer = viewModel.timerController::resetTimer,
                 onDismissFinished = viewModel.timerController::dismissFinished,
                 onRemoveTimer = viewModel.timerController::removeTimer
+            )
+        }
+
+        composable(
+            route = ROUTE_VIRTUAL_KITCHEN,
+            arguments = listOf(navArgument("recipeId") { type = NavType.StringType })
+        ) { backStackEntry ->
+            val recipeId = backStackEntry.arguments?.getString("recipeId").orEmpty()
+            val recipe = allRecipes.firstOrNull { it.id == recipeId }
+            VirtualKitchenScreen(
+                recipe = recipe,
+                ownedAppliances = ownedAppliances,
+                onUpdateAppliances = viewModel::updateOwnedAppliances,
+                onBack = { navController.popBackStack() },
+                onStartRealFocusMode = {
+                    navController.popBackStack()
+                    navController.navigate("cooking_focus/$recipeId")
+                }
             )
         }
 

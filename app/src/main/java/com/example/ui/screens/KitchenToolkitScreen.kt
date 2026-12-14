@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.AlarmOn
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Kitchen
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Pause
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Scale
 import androidx.compose.material.icons.rounded.ShoppingCart
+import androidx.compose.material.icons.rounded.SoupKitchen
 import androidx.compose.material.icons.rounded.Timer
 import androidx.core.content.ContextCompat
 import androidx.compose.material3.AlertDialog
@@ -79,11 +81,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.CookingIngredientDensity
+import com.example.data.KitchenAppliance
 import com.example.data.KitchenToolsEngine
 import com.example.data.KitchenUnit
 import com.example.data.Recipe
 import com.example.data.RecipeMealPlanSelection
 import com.example.data.ShoppingItem
+import com.example.data.VirtualKitchenEngine
 import com.example.viewmodel.KitchenTimer
 
 private data class TimerPreset(val label: String, val seconds: Int)
@@ -103,7 +107,10 @@ fun KitchenToolkitScreen(
     recipes: List<Recipe>,
     timers: List<KitchenTimer>,
     shoppingItems: List<ShoppingItem>,
+    ownedAppliances: Set<KitchenAppliance>,
     onStartFocusMode: (String) -> Unit,
+    onStartVirtualKitchen: (String) -> Unit,
+    onUpdateAppliances: (Set<KitchenAppliance>) -> Unit,
     onAddTimer: (String, Int) -> Unit,
     onToggleTimer: (String) -> Unit,
     onAddOneMinute: (String) -> Unit,
@@ -123,6 +130,7 @@ fun KitchenToolkitScreen(
     var selectedMode by rememberSaveable { mutableIntStateOf(0) } // 0 = Timers, 1 = Shopping, 2 = Converter
     var showAddTimerDialog by remember { mutableStateOf(false) }
     var showMealPlannerDialog by remember { mutableStateOf(false) }
+    var showEquipmentDialog by remember { mutableStateOf(false) }
 
     var hasNotificationPermission by remember {
         mutableStateOf(
@@ -248,6 +256,104 @@ fun KitchenToolkitScreen(
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text(recipe.title)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Virtual Kitchen Simulator & Limited-Equipment Substitution Card
+        item {
+            Card(
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f)
+                ),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.3f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SoupKitchen,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.virtual_kitchen_title),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = stringResource(R.string.virtual_kitchen_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+                            )
+                        }
+                        FilledTonalButton(
+                            onClick = { showEquipmentDialog = true },
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("open_equipment_config_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Kitchen,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "厨具(${ownedAppliances.size})",
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = "当前设备：${ownedAppliances.joinToString(" · ") { it.shortLabel }}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f)
+                    )
+
+                    if (recipes.isEmpty()) {
+                        Text(
+                            text = "添加或导入任意菜谱后，即可在虚拟灶台上无损耗模拟控火、投料与翻炒，并自动匹配厨具平替。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    } else {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(recipes.take(8), key = { "vk_${it.id}" }) { recipe ->
+                                val hasSubs = remember(recipe, ownedAppliances) {
+                                    VirtualKitchenEngine.analyzeEquipmentFit(recipe, ownedAppliances)
+                                        .substitutions.isNotEmpty()
+                                }
+                                FilledTonalButton(
+                                    onClick = { onStartVirtualKitchen(recipe.id) },
+                                    shape = RoundedCornerShape(14.dp),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                    modifier = Modifier.testTag("launch_virtual_${recipe.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.SoupKitchen,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = if (hasSubs) "${recipe.title} · 含平替" else recipe.title
+                                    )
                                 }
                             }
                         }
@@ -755,6 +861,17 @@ fun KitchenToolkitScreen(
             onConfirm = { selections, replaceExisting ->
                 showMealPlannerDialog = false
                 onGenerateShoppingList(selections, replaceExisting)
+            }
+        )
+    }
+
+    if (showEquipmentDialog) {
+        EquipmentConfigDialog(
+            ownedAppliances = ownedAppliances,
+            onDismiss = { showEquipmentDialog = false },
+            onSave = { updated ->
+                showEquipmentDialog = false
+                onUpdateAppliances(updated)
             }
         )
     }
