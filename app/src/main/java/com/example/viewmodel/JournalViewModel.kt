@@ -5,6 +5,8 @@ import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.ai.AiRecipeGenerator
+import com.example.ai.AiRecipeRequest
 import com.example.data.CookingLog
 import com.example.data.CookingLogDraft
 import com.example.data.KitchenAppliance
@@ -15,10 +17,12 @@ import com.example.data.RecipeCategory
 import com.example.data.RecipeDraft
 import com.example.data.RecipeMealPlanSelection
 import com.example.data.RecipeRepository
+import com.example.data.RecipeVideoHelper
 import com.example.data.ShoppingItem
 import com.example.data.ShoppingListEngine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -36,6 +40,13 @@ sealed interface UiState<out T> {
     data object Loading : UiState<Nothing>
     data class Success<T>(val data: T) : UiState<T>
     data class Error(val message: String) : UiState<Nothing>
+}
+
+sealed interface AiRecipeGenState {
+    data object Idle : AiRecipeGenState
+    data object Loading : AiRecipeGenState
+    data class Success(val draft: RecipeDraft) : AiRecipeGenState
+    data class Error(val message: String) : AiRecipeGenState
 }
 
 enum class RecipeSortMode(val label: String) {
@@ -119,6 +130,81 @@ class JournalViewModel(
 
     private val _pendingImportedDraft = MutableStateFlow<RecipeDraft?>(null)
     val pendingImportedDraft: StateFlow<RecipeDraft?> = _pendingImportedDraft.asStateFlow()
+
+    private val aiRecipeGenerator by lazy { AiRecipeGenerator() }
+    private val _aiGenState = MutableStateFlow<AiRecipeGenState>(AiRecipeGenState.Idle)
+    val aiGenState: StateFlow<AiRecipeGenState> = _aiGenState.asStateFlow()
+
+    fun generateRecipeWithAi(request: AiRecipeRequest) {
+        viewModelScope.launch {
+            _aiGenState.value = AiRecipeGenState.Loading
+            try {
+                val draft = aiRecipeGenerator.generateRecipe(request)
+                _aiGenState.value = AiRecipeGenState.Success(draft)
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "AI recipe generation timed out", e)
+                _aiGenState.value = AiRecipeGenState.Error("生成超时，请检查网络后点击重新生成。")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "AI recipe generation failed", e)
+                _aiGenState.value = AiRecipeGenState.Error(
+                    e.localizedMessage ?: "AI 菜谱生成失败，请检查网络连接后重试。"
+                )
+            }
+        }
+    }
+
+    fun resetAiGenerator() {
+        _aiGenState.value = AiRecipeGenState.Idle
+    }
+
+    fun bindLocalVideoToRecipe(recipeId: String, sourceUri: Uri) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val copied = RecipeVideoHelper.copyPickedVideoToInternalStorage(applicationContext, sourceUri)
+            val result = copied.fold(
+                onSuccess = { path ->
+                    repository.updateRecipeVideo(recipeId = recipeId, localVideoPath = path)
+                        .onFailure { RecipeVideoHelper.deleteManagedLocalVideo(path) }
+                },
+                onFailure = { Result.failure(it) }
+            )
+            _isBusy.value = false
+            result.onSuccess {
+                _snackbarMessages.tryEmit("本地短视频已绑定到菜谱，离线也可随时播放")
+            }.onFailure { err ->
+                _snackbarMessages.tryEmit(err.localizedMessage ?: "绑定本地短视频失败")
+            }
+        }
+    }
+
+    fun updateRecipeVideoUrl(recipeId: String, rawUrl: String) {
+        viewModelScope.launch {
+            val extracted = RecipeVideoHelper.extractVideoUrl(rawUrl)
+            repository.updateRecipeVideo(recipeId = recipeId, videoUrl = extracted)
+                .onSuccess {
+                    _snackbarMessages.tryEmit(
+                        if (extracted.isBlank()) "已解绑教学视频链接" else "教学视频链接已绑定"
+                    )
+                }
+                .onFailure { err ->
+                    _snackbarMessages.tryEmit(err.localizedMessage ?: "保存视频链接失败")
+                }
+        }
+    }
+
+    fun clearLocalVideoFromRecipe(recipeId: String) {
+        viewModelScope.launch {
+            repository.updateRecipeVideo(recipeId = recipeId, localVideoPath = "")
+                .onSuccess {
+                    _snackbarMessages.tryEmit("已移除本地短视频")
+                }
+                .onFailure { err ->
+                    _snackbarMessages.tryEmit(err.localizedMessage ?: "移除本地视频失败")
+                }
+        }
+    }
 
     fun updateOwnedAppliances(updated: Set<KitchenAppliance>) {
         val safe = updated.ifEmpty { setOf(KitchenAppliance.ELECTRIC_POT) }

@@ -29,6 +29,9 @@ import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.OndemandVideo
+import androidx.compose.material.icons.rounded.VideoFile
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -67,6 +70,7 @@ import com.example.data.Recipe
 import com.example.data.RecipeCategory
 import com.example.data.RecipeDifficulty
 import com.example.data.RecipeDraft
+import com.example.data.RecipeVideoHelper
 import com.example.ui.components.RecipeCoverImage
 import kotlinx.coroutines.launch
 
@@ -124,6 +128,14 @@ fun RecipeEditorScreen(
     var coverImageBase64 by remember(seedKey) {
         mutableStateOf(existingRecipe?.coverImageBase64 ?: initialDraft?.coverImageBase64)
     }
+    var videoUrlInput by remember(seedKey) {
+        mutableStateOf(existingRecipe?.videoUrl ?: initialDraft?.videoUrl ?: "")
+    }
+    var localVideoPath by remember(seedKey) {
+        mutableStateOf(existingRecipe?.localVideoPath ?: initialDraft?.localVideoPath ?: "")
+    }
+    var isCopyingVideo by remember { mutableStateOf(false) }
+    var videoStatusMessage by remember { mutableStateOf<String?>(null) }
     var titleError by remember { mutableStateOf<String?>(null) }
 
     val ingredients = remember(seedKey) {
@@ -148,6 +160,28 @@ fun RecipeEditorScreen(
                 val encoded = ImageCodec.encodeUriToCompactBase64(context, uri)
                 if (encoded != null) {
                     coverImageBase64 = encoded
+                }
+            }
+        }
+    }
+
+    val videoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                isCopyingVideo = true
+                videoStatusMessage = null
+                val result = RecipeVideoHelper.copyPickedVideoToInternalStorage(context, uri)
+                isCopyingVideo = false
+                result.onSuccess { copiedPath ->
+                    if (localVideoPath.isNotBlank() && localVideoPath != existingRecipe?.localVideoPath) {
+                        RecipeVideoHelper.deleteManagedLocalVideo(localVideoPath)
+                    }
+                    localVideoPath = copiedPath
+                    videoStatusMessage = "已绑定本机短视频，保存后即可在菜谱页离线播放"
+                }.onFailure { err ->
+                    videoStatusMessage = err.localizedMessage ?: "导入本地短视频失败"
                 }
             }
         }
@@ -573,6 +607,128 @@ fun RecipeEditorScreen(
                 )
             }
 
+            // Optional Video Attachment (Local Short Video + Video Link)
+            item {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = MaterialTheme.shapes.large,
+                    border = BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.OndemandVideo,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = "绑定教学短视频 / 视频链接（可选）",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    videoPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                                    )
+                                },
+                                enabled = !isCopyingVideo,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("editor_pick_video_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.VideoFile,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    when {
+                                        isCopyingVideo -> "导入视频中…"
+                                        localVideoPath.isNotBlank() -> "更换本机短视频"
+                                        else -> "从相册选短视频"
+                                    }
+                                )
+                            }
+                            if (localVideoPath.isNotBlank()) {
+                                OutlinedButton(
+                                    onClick = {
+                                        if (localVideoPath != existingRecipe?.localVideoPath) {
+                                            RecipeVideoHelper.deleteManagedLocalVideo(localVideoPath)
+                                        }
+                                        localVideoPath = ""
+                                        videoStatusMessage = null
+                                    },
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Text("移除")
+                                }
+                            }
+                        }
+
+                        if (localVideoPath.isNotBlank()) {
+                            Text(
+                                text = videoStatusMessage ?: "已绑定 1 段本地短视频（支持离线直接播放）",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                        } else if (!videoStatusMessage.isNullOrBlank()) {
+                            Text(
+                                text = videoStatusMessage.orEmpty(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+
+                        val extractedUrl = remember(videoUrlInput) {
+                            RecipeVideoHelper.extractVideoUrl(videoUrlInput)
+                        }
+                        OutlinedTextField(
+                            value = videoUrlInput,
+                            onValueChange = { videoUrlInput = it.take(800) },
+                            label = { Text("教学视频链接（支持粘贴整段抖音/B站分享文案）") },
+                            placeholder = { Text("例如：https://b23.tv/xxxx") },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Link,
+                                    contentDescription = null
+                                )
+                            },
+                            supportingText = if (extractedUrl.isNotBlank()) {
+                                {
+                                    Text("已识别：${RecipeVideoHelper.detectPlatformLabel(extractedUrl)}")
+                                }
+                            } else {
+                                null
+                            },
+                            singleLine = true,
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("editor_video_url_input")
+                        )
+                    }
+                }
+            }
+
             item {
                 Button(
                     onClick = {
@@ -597,11 +753,13 @@ fun RecipeEditorScreen(
                                 keyTips = keyTips.trim(),
                                 favorite = favorite,
                                 coverPreset = coverPreset,
-                                coverImageBase64 = coverImageBase64
+                                coverImageBase64 = coverImageBase64,
+                                videoUrl = RecipeVideoHelper.extractVideoUrl(videoUrlInput),
+                                localVideoPath = localVideoPath
                             )
                         )
                     },
-                    enabled = !isBusy,
+                    enabled = !isBusy && !isCopyingVideo,
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
                         .fillMaxWidth()

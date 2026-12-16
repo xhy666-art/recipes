@@ -90,6 +90,7 @@ fun RecipeBookScreen(
     onRecipeClick: (Recipe) -> Unit,
     onToggleFavorite: (Recipe) -> Unit,
     onCreateRecipe: () -> Unit,
+    onOpenAiGenerator: () -> Unit,
     onImportFromText: () -> Unit,
     onImportTemplates: () -> Unit,
     contentPadding: PaddingValues
@@ -168,6 +169,7 @@ fun RecipeBookScreen(
                 EmptyRecipeBookState(
                     isBusy = isBusy,
                     onCreateRecipe = onCreateRecipe,
+                    onOpenAiGenerator = onOpenAiGenerator,
                     onImportFromText = onImportFromText,
                     onImportTemplates = onImportTemplates,
                     contentPadding = contentPadding
@@ -199,6 +201,7 @@ fun RecipeBookScreen(
                                 onSelectCategory = onSelectCategory,
                                 onToggleFavoritesOnly = onToggleFavoritesOnly,
                                 onSelectSortMode = onSelectSortMode,
+                                onOpenAiGenerator = onOpenAiGenerator,
                                 onImportFromText = onImportFromText
                             )
                         }
@@ -262,6 +265,7 @@ private fun RecipeBookHeader(
     onSelectCategory: (RecipeCategory?) -> Unit,
     onToggleFavoritesOnly: () -> Unit,
     onSelectSortMode: (RecipeSortMode) -> Unit,
+    onOpenAiGenerator: () -> Unit,
     onImportFromText: () -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -282,12 +286,38 @@ private fun RecipeBookHeader(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            Spacer(modifier = Modifier.width(8.dp))
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
             FilledTonalButton(
+                onClick = onOpenAiGenerator,
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("header_ai_generate_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.AutoAwesome,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = stringResource(R.string.recipes_ai_generate),
+                    style = MaterialTheme.typography.labelLarge
+                )
+            }
+            OutlinedButton(
                 onClick = onImportFromText,
                 shape = RoundedCornerShape(14.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                modifier = Modifier.testTag("header_import_recipe_button")
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("header_import_recipe_button")
             ) {
                 Icon(
                     imageVector = Icons.Rounded.ContentPaste,
@@ -296,7 +326,7 @@ private fun RecipeBookHeader(
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "AI导入",
+                    text = stringResource(R.string.recipes_import_from_text),
                     style = MaterialTheme.typography.labelLarge
                 )
             }
@@ -631,6 +661,7 @@ private fun RecipeJournalCard(
 private fun EmptyRecipeBookState(
     isBusy: Boolean,
     onCreateRecipe: () -> Unit,
+    onOpenAiGenerator: () -> Unit,
     onImportFromText: () -> Unit,
     onImportTemplates: () -> Unit,
     contentPadding: PaddingValues
@@ -680,42 +711,67 @@ private fun EmptyRecipeBookState(
         }
         item {
             Button(
-                onClick = onCreateRecipe,
+                onClick = onOpenAiGenerator,
                 enabled = !isBusy,
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(54.dp)
-                    .testTag("empty_create_recipe_button")
+                    .testTag("empty_ai_generate_button")
             ) {
-                Icon(imageVector = Icons.Rounded.Add, contentDescription = null)
+                Icon(imageVector = Icons.Rounded.AutoAwesome, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = stringResource(R.string.recipes_create_first),
+                    text = stringResource(R.string.recipes_ai_generate),
                     style = MaterialTheme.typography.titleMedium
                 )
             }
         }
         item {
-            FilledTonalButton(
-                onClick = onImportFromText,
-                enabled = !isBusy,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp)
-                    .testTag("empty_import_text_button")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.ContentPaste,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = stringResource(R.string.recipes_import_from_text),
-                    style = MaterialTheme.typography.labelLarge
-                )
+                FilledTonalButton(
+                    onClick = onCreateRecipe,
+                    enabled = !isBusy,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp)
+                        .testTag("empty_create_recipe_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "手写菜谱",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+                FilledTonalButton(
+                    onClick = onImportFromText,
+                    enabled = !isBusy,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp)
+                        .testTag("empty_import_text_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ContentPaste,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.recipes_import_from_text),
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
             }
         }
         item {

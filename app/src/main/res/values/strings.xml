@@ -42,8 +42,16 @@
     <string name="recipes_empty_body">无需登录，直接记下你的第一道拿手菜，或先导入两道经典模板体验复盘功能。</string>
     <string name="recipes_create_first">写下第一道私房菜</string>
     <string name="recipes_import_templates">导入 2 道示例模板</string>
-    <string name="recipes_import_from_text">AI / 粘贴导入菜谱</string>
+    <string name="recipes_import_from_text">粘贴导入</string>
+    <string name="recipes_ai_generate">AI 生成菜谱</string>
     <string name="recipes_no_match">没有找到符合条件的菜谱</string>
+
+    <!-- AI Recipe Generator & Video Linkage -->
+    <string name="ai_gen_title">AI 私房菜谱生成</string>
+    <string name="ai_gen_subtitle">输入想吃的菜名或冰箱剩菜，自动生成完整配方并联动真人教学视频</string>
+    <string name="video_section_title">教学视频与本地短视频</string>
+    <string name="video_pick_local">绑定本地短视频</string>
+    <string name="video_bind_link">绑定视频链接</string>
 
     <!-- Recipe Text / AI Import -->
     <string name="import_title">AI / 文本一键导入</string>

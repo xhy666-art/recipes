@@ -82,12 +82,15 @@ data class Recipe(
     val latestRating: Long = 0L,
     val coverPreset: String = CoverPreset.NONE.name,
     val coverImageBase64: String? = null,
+    val videoUrl: String = "",
+    val localVideoPath: String = "",
     val createdAtMillis: Long = 0L,
     val updatedAtMillis: Long = 0L
 ) {
     fun categoryEnum(): RecipeCategory = RecipeCategory.fromRaw(category)
     fun difficultyEnum(): RecipeDifficulty = RecipeDifficulty.fromRaw(difficulty)
     fun coverPresetEnum(): CoverPreset = CoverPreset.fromRaw(coverPreset)
+    fun hasBoundVideo(): Boolean = videoUrl.isNotBlank() || localVideoPath.isNotBlank()
 }
 
 data class CookingLog(
@@ -122,7 +125,9 @@ data class RecipeDraft(
     val keyTips: String,
     val favorite: Boolean,
     val coverPreset: CoverPreset,
-    val coverImageBase64: String?
+    val coverImageBase64: String?,
+    val videoUrl: String = "",
+    val localVideoPath: String = ""
 )
 
 data class CookingLogDraft(

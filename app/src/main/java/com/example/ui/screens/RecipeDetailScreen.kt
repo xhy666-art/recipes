@@ -1,6 +1,10 @@
 package com.example.ui.screens
 
 import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -84,18 +88,23 @@ import com.example.data.RecipeBackupCodec
 import com.example.data.VirtualKitchenEngine
 import com.example.ui.components.CategoryPill
 import com.example.ui.components.RecipeCoverImage
+import com.example.ui.components.RecipeVideoHubCard
 
 @Composable
 fun RecipeDetailScreen(
     recipe: Recipe?,
     recipeLogs: List<CookingLog>,
     ownedAppliances: Set<KitchenAppliance>,
+    isBusy: Boolean,
     onBack: () -> Unit,
     onEdit: () -> Unit,
     onToggleFavorite: () -> Unit,
     onDelete: () -> Unit,
     onStartFocusMode: () -> Unit,
     onStartVirtualKitchen: () -> Unit,
+    onBindLocalVideo: (Uri) -> Unit,
+    onUpdateVideoUrl: (String) -> Unit,
+    onClearLocalVideo: () -> Unit,
     onAddToShoppingList: (Int) -> Unit,
     onAddReview: () -> Unit,
     onPromoteTip: (CookingLog) -> Unit,
@@ -132,6 +141,15 @@ fun RecipeDetailScreen(
     val servingsMultiplier = targetServings.toDouble() / baseServings.toDouble()
     val equipmentFit = remember(recipe, ownedAppliances) {
         VirtualKitchenEngine.analyzeEquipmentFit(recipe, ownedAppliances)
+    }
+
+    // Zero-permission Android Photo Picker for local short videos (Google Play compliant)
+    val videoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            onBindLocalVideo(uri)
+        }
     }
 
     Scaffold(
@@ -496,6 +514,23 @@ fun RecipeDetailScreen(
                         }
                     }
                 }
+            }
+
+            // Local Short Video Player, Bound Video Link & Real Tutorial Search Linkage
+            item {
+                RecipeVideoHubCard(
+                    recipe = recipe,
+                    isBusy = isBusy,
+                    onPickLocalVideo = {
+                        videoPickerLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                        )
+                    },
+                    onSaveVideoUrl = onUpdateVideoUrl,
+                    onClearLocalVideo = onClearLocalVideo,
+                    onClearVideoUrl = { onUpdateVideoUrl("") },
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
             }
 
             if (recipe.keyTips.isNotBlank()) {

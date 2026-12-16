@@ -66,6 +66,7 @@ import androidx.navigation.navArgument
 import com.example.R
 import com.example.data.RecipeDatabase
 import com.example.data.RecipeRepository
+import com.example.ui.screens.AiRecipeGeneratorScreen
 import com.example.ui.screens.CookingFocusScreen
 import com.example.ui.screens.CookingLogEditorScreen
 import com.example.ui.screens.KitchenStatsScreen
@@ -85,6 +86,7 @@ const val ROUTE_HOME = "home"
 const val ROUTE_RECIPE_DETAIL = "recipe_detail/{recipeId}"
 const val ROUTE_COOKING_FOCUS = "cooking_focus/{recipeId}"
 const val ROUTE_VIRTUAL_KITCHEN = "virtual_kitchen/{recipeId}"
+const val ROUTE_AI_GENERATOR = "ai_generator"
 const val ROUTE_RECIPE_IMPORT = "recipe_import"
 const val ROUTE_RECIPE_EDITOR = "recipe_editor?recipeId={recipeId}"
 const val ROUTE_REVIEW_EDITOR = "review_editor?recipeId={recipeId}"
@@ -130,6 +132,7 @@ fun AppRoot() {
     val shoppingItems by viewModel.shoppingItems.collectAsStateWithLifecycle()
     val ownedAppliances by viewModel.ownedAppliances.collectAsStateWithLifecycle()
     val pendingImportedDraft by viewModel.pendingImportedDraft.collectAsStateWithLifecycle()
+    val aiGenState by viewModel.aiGenState.collectAsStateWithLifecycle()
 
     val activeTimerCount = remember(kitchenTimers) {
         kitchenTimers.count { it.running || it.finished }
@@ -283,6 +286,10 @@ fun AppRoot() {
                                         viewModel.clearPendingImportedDraft()
                                         navController.navigate("recipe_editor")
                                     },
+                                    onOpenAiGenerator = {
+                                        viewModel.resetAiGenerator()
+                                        navController.navigate(ROUTE_AI_GENERATOR)
+                                    },
                                     onImportFromText = { navController.navigate(ROUTE_RECIPE_IMPORT) },
                                     onImportTemplates = viewModel::importStarterTemplates,
                                     contentPadding = innerPadding
@@ -366,6 +373,7 @@ fun AppRoot() {
                 recipe = recipe,
                 recipeLogs = recipeLogs,
                 ownedAppliances = ownedAppliances,
+                isBusy = isBusy,
                 onBack = { navController.popBackStack() },
                 onEdit = { navController.navigate("recipe_editor?recipeId=$recipeId") },
                 onToggleFavorite = { recipe?.let(viewModel::toggleFavorite) },
@@ -376,6 +384,9 @@ fun AppRoot() {
                 },
                 onStartFocusMode = { navController.navigate("cooking_focus/$recipeId") },
                 onStartVirtualKitchen = { navController.navigate("virtual_kitchen/$recipeId") },
+                onBindLocalVideo = { uri -> viewModel.bindLocalVideoToRecipe(recipeId, uri) },
+                onUpdateVideoUrl = { url -> viewModel.updateRecipeVideoUrl(recipeId, url) },
+                onClearLocalVideo = { viewModel.clearLocalVideoFromRecipe(recipeId) },
                 onAddToShoppingList = { servings ->
                     if (recipe != null) {
                         viewModel.addSingleRecipeToShoppingList(recipe, servings)
@@ -429,6 +440,33 @@ fun AppRoot() {
                     navController.popBackStack()
                     navController.navigate("cooking_focus/$recipeId")
                 }
+            )
+        }
+
+        composable(ROUTE_AI_GENERATOR) {
+            AiRecipeGeneratorScreen(
+                genState = aiGenState,
+                ownedAppliances = ownedAppliances,
+                isBusy = isBusy,
+                onBack = { navController.popBackStack() },
+                onGenerate = viewModel::generateRecipeWithAi,
+                onReset = viewModel::resetAiGenerator,
+                onSaveDraft = { draft ->
+                    viewModel.saveRecipe(draft) { savedId ->
+                        viewModel.resetAiGenerator()
+                        navController.popBackStack()
+                        navController.navigate("recipe_detail/$savedId")
+                    }
+                },
+                onOpenInEditor = { draft ->
+                    viewModel.stageImportedDraft(draft)
+                    viewModel.resetAiGenerator()
+                    navController.popBackStack()
+                    navController.navigate("recipe_editor") {
+                        launchSingleTop = true
+                    }
+                },
+                onNotify = viewModel::emitMessage
             )
         }
 

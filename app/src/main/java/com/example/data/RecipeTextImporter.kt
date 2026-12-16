@@ -58,6 +58,9 @@ object RecipeTextImporter {
             val cookTimeRaw = obj.firstNonBlankString("cookTimeMinutes", "cookTime", "time", "用时", "耗时")
             val servingsRaw = obj.firstNonBlankString("servings", "portions", "份量", "人数")
             val tips = obj.firstNonBlankString("keyTips", "tips", "秘诀", "私房秘诀", "大厨秘诀", "小贴士")
+            val videoUrl = RecipeVideoHelper.extractVideoUrl(
+                obj.firstNonBlankString("videoUrl", "video", "link", "视频链接", "教程链接", "参考视频")
+            )
 
             val ingredients = obj.extractStringList("ingredients", "食材", "用料", "配料")
             val steps = obj.extractStringList("steps", "instructions", "method", "步骤", "做法", "烹饪步骤")
@@ -80,7 +83,8 @@ object RecipeTextImporter {
                 keyTips = tips,
                 favorite = false,
                 coverPreset = suggestCoverPreset(category, title),
-                coverImageBase64 = null
+                coverImageBase64 = null,
+                videoUrl = videoUrl
             )
         }.getOrNull()
     }
@@ -110,6 +114,7 @@ object RecipeTextImporter {
         var difficultyRaw = ""
         var cookTimeMinutes: Int? = null
         var servings: Int? = null
+        var videoUrl = ""
         val ingredients = mutableListOf<String>()
         val steps = mutableListOf<String>()
         val tipsLines = mutableListOf<String>()
@@ -149,6 +154,9 @@ object RecipeTextImporter {
                     "difficulty" -> difficultyRaw = value
                     "time" -> cookTimeMinutes = parseTimeMinutes(value) ?: cookTimeMinutes
                     "servings" -> servings = parseServings(value) ?: servings
+                    "video" -> if (videoUrl.isBlank()) {
+                        videoUrl = RecipeVideoHelper.extractVideoUrl(value)
+                    }
                     "tips" -> {
                         currentSection = Section.TIPS
                         if (value.isNotBlank()) tipsLines.add(value)
@@ -246,7 +254,8 @@ object RecipeTextImporter {
             keyTips = finalTips,
             favorite = false,
             coverPreset = suggestCoverPreset(category, title),
-            coverImageBase64 = null
+            coverImageBase64 = null,
+            videoUrl = videoUrl
         )
     }
 
@@ -302,6 +311,7 @@ object RecipeTextImporter {
             "难度", "制作难度", "难易度", "difficulty" -> "difficulty"
             "用时", "耗时", "时间", "烹饪时间", "制作时间", "预计用时", "time", "cook time" -> "time"
             "份量", "分量", "人数", "就餐人数", "适用人数", "servings", "yield" -> "servings"
+            "视频链接", "教程链接", "教学视频", "参考视频", "视频", "原视频", "video", "videourl", "url" -> "video"
             "私房秘诀", "大厨秘诀", "烹饪秘诀", "秘诀", "小贴士", "贴士", "关键技巧", "注意事项", "避坑", "tips" -> "tips"
             else -> null
         } ?: return null

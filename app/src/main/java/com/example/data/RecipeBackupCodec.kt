@@ -50,6 +50,9 @@ object RecipeBackupCodec {
                 if (!recipe.coverImageBase64.isNullOrBlank()) {
                     put("coverImageBase64", recipe.coverImageBase64)
                 }
+                if (recipe.videoUrl.isNotBlank()) {
+                    put("videoUrl", recipe.videoUrl)
+                }
                 put("createdAtMillis", recipe.createdAtMillis)
                 put("updatedAtMillis", recipe.updatedAtMillis)
             }
@@ -120,6 +123,8 @@ object RecipeBackupCodec {
                         coverPreset = CoverPreset.fromRaw(obj.optString("coverPreset")).name,
                         coverImageBase64 = obj.optString("coverImageBase64")
                             .takeIf { it.isNotBlank() && it.length <= 90_000 },
+                        videoUrl = RecipeVideoHelper.extractVideoUrl(obj.optString("videoUrl")),
+                        localVideoPath = "",
                         createdAtMillis = obj.optLong("createdAtMillis", now),
                         updatedAtMillis = obj.optLong("updatedAtMillis", now)
                     )
@@ -198,6 +203,10 @@ object RecipeBackupCodec {
                 appendLine()
                 appendLine("私房秘诀：")
                 appendLine(recipe.keyTips)
+            }
+            if (recipe.videoUrl.isNotBlank()) {
+                appendLine()
+                appendLine("视频链接：${recipe.videoUrl}")
             }
             appendLine()
             append("—— 来自「私房味记」，复制全文可直接一键导入")

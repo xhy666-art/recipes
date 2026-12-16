@@ -37,6 +37,8 @@ data class RecipeEntity(
     val latestRating: Long,
     val coverPreset: String,
     val coverImageBase64: String?,
+    val videoUrl: String = "",
+    val localVideoPath: String = "",
     val createdAtMillis: Long,
     val updatedAtMillis: Long
 ) {
@@ -57,6 +59,8 @@ data class RecipeEntity(
         latestRating = latestRating,
         coverPreset = coverPreset,
         coverImageBase64 = coverImageBase64,
+        videoUrl = videoUrl,
+        localVideoPath = localVideoPath,
         createdAtMillis = createdAtMillis,
         updatedAtMillis = updatedAtMillis
     )
@@ -180,6 +184,17 @@ interface RecipeDao {
     @Query("UPDATE recipes SET keyTips = :keyTips, updatedAtMillis = :updatedAt WHERE id = :id")
     suspend fun updateKeyTips(id: String, keyTips: String, updatedAt: Long)
 
+    @Query(
+        "UPDATE recipes SET videoUrl = :videoUrl, localVideoPath = :localVideoPath, " +
+            "updatedAtMillis = :updatedAt WHERE id = :id"
+    )
+    suspend fun updateRecipeVideo(
+        id: String,
+        videoUrl: String,
+        localVideoPath: String,
+        updatedAt: Long
+    )
+
     @Query("UPDATE cooking_logs SET recipeTitle = :recipeTitle, updatedAtMillis = :updatedAt WHERE recipeId = :recipeId")
     suspend fun updateLogRecipeTitle(recipeId: String, recipeTitle: String, updatedAt: Long)
 
@@ -219,7 +234,7 @@ interface RecipeDao {
 
 @Database(
     entities = [RecipeEntity::class, CookingLogEntity::class, ShoppingItemEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 @TypeConverters(StringListConverters::class)
@@ -245,6 +260,13 @@ abstract class RecipeDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `recipes` ADD COLUMN `videoUrl` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `recipes` ADD COLUMN `localVideoPath` TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         @Volatile
         private var INSTANCE: RecipeDatabase? = null
 
@@ -255,7 +277,7 @@ abstract class RecipeDatabase : RoomDatabase() {
                     RecipeDatabase::class.java,
                     "sifang_weiji_local.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

@@ -10,6 +10,7 @@ import com.example.data.RecipeCategory
 import com.example.data.RecipeDifficulty
 import com.example.data.RecipeMealPlanSelection
 import com.example.data.RecipeTextImporter
+import com.example.data.RecipeVideoHelper
 import com.example.data.ShoppingListEngine
 import com.example.data.SimHeatLevel
 import com.example.data.VirtualKitchenEngine
@@ -182,5 +183,33 @@ class RecipeToolsTest {
         assertTrue(plan[0].stepIngredients.any { it.contains("鸡翅") })
         assertNotNull(plan[1].equipmentNote)
         assertNotNull(plan[2].equipmentNote)
+    }
+
+    @Test
+    fun videoHelperExtractsShareUrlsAndBuildsTutorialLinks() {
+        val douyinShare = "3.89 复制打开抖音，看看【王刚红烧肉】 https://v.douyin.com/iR12345/ 很好吃！"
+        val extracted = RecipeVideoHelper.extractVideoUrl(douyinShare)
+        assertEquals("https://v.douyin.com/iR12345/", extracted)
+        assertEquals("抖音短视频", RecipeVideoHelper.detectPlatformLabel(extracted))
+
+        val biliUrl = RecipeVideoHelper.extractVideoUrl("【宫保鸡丁教程】https://b23.tv/abc1234。")
+        assertEquals("https://b23.tv/abc1234", biliUrl)
+        assertEquals("B站教学视频", RecipeVideoHelper.detectPlatformLabel(biliUrl))
+
+        val searchLinks = RecipeVideoHelper.buildTutorialSearchLinks("宫保鸡丁")
+        assertEquals(4, searchLinks.size)
+        assertTrue(searchLinks.any { it.id == "bilibili" && it.url.contains("search.bilibili.com") })
+
+        val recipe = Recipe(
+            id = "r_vid",
+            title = "宫保鸡丁",
+            ingredients = listOf("鸡胸肉 250g"),
+            steps = listOf("滑油快炒 2 分钟出锅。"),
+            videoUrl = biliUrl
+        )
+        val shared = RecipeBackupCodec.formatRecipeForShare(recipe)
+        val reimported = RecipeTextImporter.parse(shared)
+        assertNotNull(reimported)
+        assertEquals(biliUrl, reimported!!.videoUrl)
     }
 }
