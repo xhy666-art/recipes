@@ -277,7 +277,7 @@ fun KitchenStatsScreen(
                                 text = if (aiConfig.isConfigured) {
                                     "已启用：${aiConfig.preset().shortLabel} · ${aiConfig.modelName}（密钥 ${aiConfig.maskedApiKey()}）"
                                 } else {
-                                    "尚未配置密钥，支持 DeepSeek / 通义千问 / 豆包 / 智谱 / Gemini 等直连"
+                                    "尚未配置密钥，推荐智谱 GLM（Flash 免费·国内直连），点击可一键领 Key"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant

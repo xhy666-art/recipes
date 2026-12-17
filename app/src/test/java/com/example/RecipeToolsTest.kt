@@ -1,6 +1,7 @@
 package com.example
 
 import com.example.ai.AiProviderConfig
+import com.example.ai.AiProviderPreset
 import com.example.ai.AiRecipeGenerator
 import com.example.data.AppUpdateChecker
 import com.example.data.CookingIngredientDensity
@@ -283,5 +284,35 @@ class RecipeToolsTest {
         )
         assertEquals("25.2 MB", AppUpdateChecker.formatApkSize(26_396_529L))
         assertEquals("", AppUpdateChecker.formatApkSize(0L))
+    }
+
+    @Test
+    fun zhipuFreeDefaultAndThinkingToggleWorkAsExpected() {
+        val defaults = AiProviderConfig()
+        assertEquals(AiProviderPreset.ZHIPU.id, defaults.presetId)
+        assertEquals(
+            "https://open.bigmodel.cn/api/paas/v4/chat/completions",
+            defaults.normalizedCompletionsUrl()
+        )
+        assertEquals("glm-4.7-flash", defaults.modelName)
+
+        assertTrue(
+            AiRecipeGenerator.shouldDisableZhipuThinking(
+                endpointUrl = "https://open.bigmodel.cn/api/paas/v4/chat/completions",
+                modelName = "glm-4.7-flash"
+            )
+        )
+        assertFalse(
+            AiRecipeGenerator.shouldDisableZhipuThinking(
+                endpointUrl = "https://open.bigmodel.cn/api/paas/v4/chat/completions",
+                modelName = "glm-4-flash-250414"
+            )
+        )
+        assertFalse(
+            AiRecipeGenerator.shouldDisableZhipuThinking(
+                endpointUrl = "https://api.deepseek.com/v1/chat/completions",
+                modelName = "glm-4.7-flash"
+            )
+        )
     }
 }

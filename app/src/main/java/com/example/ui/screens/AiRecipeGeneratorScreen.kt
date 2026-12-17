@@ -393,7 +393,7 @@ fun AiRecipeGeneratorScreen(
                                             text = if (aiConfig.isConfigured) {
                                                 "密钥 ${aiConfig.maskedApiKey()}（仅保存在本机）"
                                             } else {
-                                                "支持 DeepSeek / 通义千问 / 豆包 / 智谱 / Gemini 等"
+                                                "推荐智谱 GLM（Flash 免费·国内直连），点击一键前往官网免费领 Key"
                                             },
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant

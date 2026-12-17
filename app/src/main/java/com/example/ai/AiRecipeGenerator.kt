@@ -63,7 +63,7 @@ class AiRecipeGenerator(
         }
         if (!config.isConfigured) {
             throw AiConfigMissingException(
-                "尚未配置 AI 接口密钥，请先填写 DeepSeek / 通义千问 / 豆包等 API Key，或点击下方免配置「去外部 AI 生成并导入」。"
+                "尚未配置 AI 接口密钥，推荐免费使用智谱 GLM（glm-4.7-flash），点击下方即可前往官网领 Key；也可使用免配置「去外部 AI 生成并导入」。"
             )
         }
 
@@ -89,11 +89,15 @@ class AiRecipeGenerator(
             - 厨具条件：$equipmentContext
         """.trimIndent()
 
+        val trimmedModel = config.modelName.trim()
         val payload = JSONObject().apply {
-            put("model", config.modelName.trim())
+            put("model", trimmedModel)
             put("stream", true)
             put("temperature", 0.7)
-            put("max_tokens", 2048)
+            put("max_tokens", 4096)
+            if (shouldDisableZhipuThinking(endpointUrl, trimmedModel)) {
+                put("thinking", JSONObject().apply { put("type", "disabled") })
+            }
             put(
                 "messages",
                 JSONArray().apply {
@@ -183,10 +187,14 @@ class AiRecipeGenerator(
             )
         }
 
+        val trimmedModel = config.modelName.trim()
         val payload = JSONObject().apply {
-            put("model", config.modelName.trim())
+            put("model", trimmedModel)
             put("stream", false)
-            put("max_tokens", 16)
+            put("max_tokens", 64)
+            if (shouldDisableZhipuThinking(endpointUrl, trimmedModel)) {
+                put("thinking", JSONObject().apply { put("type", "disabled") })
+            }
             put(
                 "messages",
                 JSONArray().apply {
@@ -341,8 +349,11 @@ class AiRecipeGenerator(
 
     private fun extractAssistantMessageFromJson(json: JSONObject): String {
         val choice = json.optJSONArray("choices")?.optJSONObject(0) ?: return ""
-        val messageContent = choice.optJSONObject("message")?.optNonNullString("content").orEmpty()
+        val message = choice.optJSONObject("message")
+        val messageContent = message?.optNonNullString("content").orEmpty()
         if (messageContent.isNotBlank()) return messageContent
+        val reasoningContent = message?.optNonNullString("reasoning_content").orEmpty()
+        if (reasoningContent.isNotBlank()) return reasoningContent
         return choice.optNonNullString("text")
     }
 
@@ -503,11 +514,30 @@ class AiRecipeGenerator(
             )
         }
 
+        fun shouldDisableZhipuThinking(endpointUrl: String, modelName: String): Boolean {
+            val lowerUrl = endpointUrl.lowercase()
+            if ("bigmodel.cn" !in lowerUrl) return false
+            val lowerModel = modelName.trim().lowercase()
+            return lowerModel.startsWith("glm-4.5") ||
+                lowerModel.startsWith("glm-4.6") ||
+                lowerModel.startsWith("glm-4.7") ||
+                lowerModel.startsWith("glm-5")
+        }
+
         fun mapHttpErrorToChinese(statusCode: Int, errorBody: String): String {
-            val detail = runCatching {
-                JSONObject(errorBody).optJSONObject("error")?.optNonNullString("message").orEmpty()
-            }.getOrDefault("")
+            val errorObj = runCatching {
+                JSONObject(errorBody).optJSONObject("error")
+            }.getOrNull()
+            val errorCode = errorObj?.optNonNullString("code").orEmpty()
+            val detail = errorObj?.optNonNullString("message").orEmpty()
             val lower = (detail + " " + errorBody).lowercase()
+
+            when (errorCode) {
+                "1302", "1303" ->
+                    return "智谱免费模型当前触发并发限制（1 并发），请等待 2~3 秒后重试。"
+                "1113" ->
+                    return "智谱账户余额不足或当前所选模型非免费档，请切换为免费模型 glm-4.7-flash 或 glm-4-flash-250414。"
+            }
 
             return when (statusCode) {
                 400 -> when {

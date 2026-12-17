@@ -1,7 +1,7 @@
 {
-  "versionCode": 7,
-  "versionName": "1.5.1",
+  "versionCode": 8,
+  "versionName": "1.5.2",
   "apkUrl": "https://github.com/xhy666-art/recipes/releases/download/latest/sifang-weiji.apk",
   "releasePageUrl": "https://github.com/xhy666-art/recipes/releases/tag/latest",
-  "changelog": "v1.5.1：启用 V1+V2+V3 固定三重签名兼容华为/荣耀安装器，验证应用内检查更新与免卸载直接覆盖升级。"
+  "changelog": "v1.5.2：默认切换为智谱 GLM 免费大模型（glm-4.7-flash / glm-4-flash-250414），优化智谱接口速度与限流提示，配置弹窗新增官网一键免费领 Key 与魔搭免费预设。"
 }
