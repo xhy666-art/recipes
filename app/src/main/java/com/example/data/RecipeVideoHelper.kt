@@ -7,6 +7,7 @@ import android.net.Uri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.InputStream
 import java.net.URLEncoder
 import java.util.UUID
 
@@ -93,27 +94,38 @@ object RecipeVideoHelper {
         sourceUri: Uri
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
+            val stream = context.contentResolver.openInputStream(sourceUri)
+                ?: error("无法读取所选视频文件")
+            stream.use { input ->
+                copyStreamToManagedLocalVideo(context, input).getOrThrow()
+            }
+        }
+    }
+
+    suspend fun copyStreamToManagedLocalVideo(
+        context: Context,
+        input: InputStream
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
             val videoDir = File(context.filesDir, VIDEO_DIR_NAME).apply { mkdirs() }
             val destFile = File(videoDir, "vid_${UUID.randomUUID()}.mp4")
             var copiedBytes = 0L
 
-            context.contentResolver.openInputStream(sourceUri)?.use { input ->
-                destFile.outputStream().use { output ->
-                    val buffer = ByteArray(64 * 1024)
-                    while (true) {
-                        val read = input.read(buffer)
-                        if (read <= 0) break
-                        copiedBytes += read
-                        if (copiedBytes > MAX_LOCAL_VIDEO_BYTES) {
-                            output.flush()
-                            destFile.delete()
-                            error("视频超过 180MB，建议剪短或直接绑定视频链接")
-                        }
-                        output.write(buffer, 0, read)
+            destFile.outputStream().use { output ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read <= 0) break
+                    copiedBytes += read
+                    if (copiedBytes > MAX_LOCAL_VIDEO_BYTES) {
+                        output.flush()
+                        destFile.delete()
+                        error("视频超过 180MB，建议剪短或直接绑定视频链接")
                     }
-                    output.flush()
+                    output.write(buffer, 0, read)
                 }
-            } ?: error("无法读取所选视频文件")
+                output.flush()
+            }
 
             if (copiedBytes <= 0L) {
                 destFile.delete()

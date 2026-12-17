@@ -226,6 +226,7 @@ fun RecipeDetailScreen(
                         .height(276.dp)
                 ) {
                     RecipeCoverImage(
+                        coverImagePath = recipe.coverImagePath,
                         coverImageBase64 = recipe.coverImageBase64,
                         coverPreset = recipe.coverPresetEnum(),
                         category = recipe.categoryEnum(),

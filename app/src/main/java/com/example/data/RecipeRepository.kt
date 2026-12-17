@@ -1,5 +1,6 @@
 package com.example.data
 
+import android.content.Context
 import androidx.room.withTransaction
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -7,8 +8,12 @@ import kotlinx.coroutines.flow.map
 import java.util.UUID
 import kotlin.math.max
 
-class RecipeRepository(private val db: RecipeDatabase) {
+class RecipeRepository(
+    private val db: RecipeDatabase,
+    appContext: Context? = null
+) {
 
+    private val applicationContext: Context? = appContext?.applicationContext
     private val dao: RecipeDao = db.recipeDao()
 
     fun observeRecipes(): Flow<List<Recipe>> =
@@ -36,13 +41,19 @@ class RecipeRepository(private val db: RecipeDatabase) {
                 .take(40)
             val clampedMinutes = draft.cookTimeMinutes.coerceIn(1, 1440).toLong()
             val clampedServings = draft.servings.coerceIn(1, 50).toLong()
-            val cleanImage = draft.coverImageBase64?.takeIf { it.isNotBlank() && it.length <= 90_000 }
+            val cleanImagePath = draft.coverImagePath.trim().take(260)
+            val cleanImage = if (cleanImagePath.isNotEmpty()) {
+                null
+            } else {
+                draft.coverImageBase64?.takeIf { it.isNotBlank() && it.length <= 90_000 }
+            }
             val cleanVideoUrl = RecipeVideoHelper.extractVideoUrl(draft.videoUrl)
             val cleanLocalVideoPath = draft.localVideoPath.trim().take(500)
             val now = System.currentTimeMillis()
 
             val existingId = draft.id
             var obsoleteVideoPath: String? = null
+            var obsoleteImagePath: String? = null
             val savedId = db.withTransaction {
                 if (existingId.isNullOrBlank()) {
                     val newId = UUID.randomUUID().toString()
@@ -64,6 +75,7 @@ class RecipeRepository(private val db: RecipeDatabase) {
                             latestRating = 0L,
                             coverPreset = draft.coverPreset.name,
                             coverImageBase64 = cleanImage,
+                            coverImagePath = cleanImagePath,
                             videoUrl = cleanVideoUrl,
                             localVideoPath = cleanLocalVideoPath,
                             createdAtMillis = now,
@@ -78,6 +90,12 @@ class RecipeRepository(private val db: RecipeDatabase) {
                         existing.localVideoPath != cleanLocalVideoPath
                     ) {
                         obsoleteVideoPath = existing.localVideoPath
+                    }
+                    if (existing != null &&
+                        existing.coverImagePath.isNotBlank() &&
+                        existing.coverImagePath != cleanImagePath
+                    ) {
+                        obsoleteImagePath = existing.coverImagePath
                     }
                     dao.upsertRecipe(
                         RecipeEntity(
@@ -97,6 +115,7 @@ class RecipeRepository(private val db: RecipeDatabase) {
                             latestRating = existing?.latestRating ?: 0L,
                             coverPreset = draft.coverPreset.name,
                             coverImageBase64 = cleanImage,
+                            coverImagePath = cleanImagePath,
                             videoUrl = cleanVideoUrl,
                             localVideoPath = cleanLocalVideoPath,
                             createdAtMillis = existing?.createdAtMillis ?: now,
@@ -111,6 +130,9 @@ class RecipeRepository(private val db: RecipeDatabase) {
             }
             if (obsoleteVideoPath != null) {
                 RecipeVideoHelper.deleteManagedLocalVideo(obsoleteVideoPath)
+            }
+            if (obsoleteImagePath != null && applicationContext != null) {
+                ImageCodec.deleteManagedImage(applicationContext, obsoleteImagePath)
             }
             Result.success(savedId)
         } catch (e: CancellationException) {
@@ -167,9 +189,16 @@ class RecipeRepository(private val db: RecipeDatabase) {
         return try {
             require(recipeId.isNotBlank()) { "菜谱编号无效" }
             val existing = dao.getRecipeById(recipeId)
+            val linkedLogs = dao.getCookingLogsByRecipeId(recipeId)
             // ForeignKey.CASCADE removes linked cooking_logs automatically
             dao.deleteRecipeById(recipeId)
             RecipeVideoHelper.deleteManagedLocalVideo(existing?.localVideoPath)
+            applicationContext?.let { ctx ->
+                ImageCodec.deleteManagedImage(ctx, existing?.coverImagePath)
+                linkedLogs.forEach { log ->
+                    ImageCodec.deleteManagedImage(ctx, log.photoPath)
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -189,7 +218,12 @@ class RecipeRepository(private val db: RecipeDatabase) {
             val nextAttempt = (recipe.cookCount + 1L).coerceIn(1L, 10_000L)
             val newBestRating = max(recipe.bestRating, clampedRating).coerceIn(1L, 5L)
             val shouldPromoteTip = draft.syncAdjustmentToRecipe && cleanNextAdjustment.isNotEmpty()
-            val cleanPhoto = draft.photoBase64?.takeIf { it.isNotBlank() && it.length <= 90_000 }
+            val cleanPhotoPath = draft.photoPath.trim().take(260)
+            val cleanPhoto = if (cleanPhotoPath.isNotEmpty()) {
+                null
+            } else {
+                draft.photoBase64?.takeIf { it.isNotBlank() && it.length <= 90_000 }
+            }
             val updatedTips = if (shouldPromoteTip) {
                 mergeGoldenTip(recipe.keyTips, cleanNextAdjustment)
             } else {
@@ -210,6 +244,7 @@ class RecipeRepository(private val db: RecipeDatabase) {
                         whatWorked = cleanWhatWorked,
                         nextAdjustment = cleanNextAdjustment,
                         photoBase64 = cleanPhoto,
+                        photoPath = cleanPhotoPath,
                         appliedToRecipe = shouldPromoteTip,
                         createdAtMillis = now,
                         updatedAtMillis = now
@@ -254,13 +289,49 @@ class RecipeRepository(private val db: RecipeDatabase) {
     suspend fun deleteCookingLog(logId: String): Result<Unit> {
         return try {
             require(logId.isNotBlank()) { "复盘记录编号无效" }
+            val existing = dao.getCookingLogById(logId)
             dao.deleteCookingLogById(logId)
+            applicationContext?.let { ctx ->
+                ImageCodec.deleteManagedImage(ctx, existing?.photoPath)
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
+    }
+
+    suspend fun migrateLegacyBase64ImagesToFiles(context: Context): Int {
+        var migratedCount = 0
+        runCatching {
+            val recipes = dao.getRecipesWithLegacyBase64()
+            recipes.forEach { entity ->
+                val targetPath = if (entity.coverImagePath.isNotBlank()) {
+                    entity.coverImagePath
+                } else {
+                    ImageCodec.migrateBase64ToWebpFile(context, entity.coverImageBase64)
+                }
+                if (!targetPath.isNullOrBlank()) {
+                    dao.migrateRecipeImageToFile(entity.id, targetPath)
+                    migratedCount++
+                }
+            }
+
+            val logs = dao.getLogsWithLegacyBase64()
+            logs.forEach { entity ->
+                val targetPath = if (entity.photoPath.isNotBlank()) {
+                    entity.photoPath
+                } else {
+                    ImageCodec.migrateBase64ToWebpFile(context, entity.photoBase64)
+                }
+                if (!targetPath.isNullOrBlank()) {
+                    dao.migrateLogPhotoToFile(entity.id, targetPath)
+                    migratedCount++
+                }
+            }
+        }
+        return migratedCount
     }
 
     suspend fun importStarterTemplates(): Result<Unit> {

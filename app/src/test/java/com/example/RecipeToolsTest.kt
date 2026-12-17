@@ -1,5 +1,8 @@
 package com.example
 
+import com.example.ai.AiProviderConfig
+import com.example.ai.AiRecipeGenerator
+import com.example.data.AppUpdateChecker
 import com.example.data.CookingIngredientDensity
 import com.example.data.KitchenAppliance
 import com.example.data.KitchenToolsEngine
@@ -211,5 +214,74 @@ class RecipeToolsTest {
         val reimported = RecipeTextImporter.parse(shared)
         assertNotNull(reimported)
         assertEquals(biliUrl, reimported!!.videoUrl)
+    }
+
+    @Test
+    fun aiProviderConfigNormalizesEndpointsAndMasksKeys() {
+        assertEquals(
+            "https://api.deepseek.com/v1/chat/completions",
+            AiProviderConfig(baseUrl = "https://api.deepseek.com/v1").normalizedCompletionsUrl()
+        )
+        assertEquals(
+            "https://api.deepseek.com/v1/chat/completions",
+            AiProviderConfig(baseUrl = "https://api.deepseek.com").normalizedCompletionsUrl()
+        )
+        assertEquals(
+            "https://ark.cn-beijing.volces.com/api/v3/chat/completions",
+            AiProviderConfig(baseUrl = "https://ark.cn-beijing.volces.com/api/v3/").normalizedCompletionsUrl()
+        )
+        assertEquals(
+            "https://open.bigmodel.cn/api/paas/v4/chat/completions",
+            AiProviderConfig(baseUrl = "https://open.bigmodel.cn/api/paas/v4").normalizedCompletionsUrl()
+        )
+        assertEquals(
+            "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+            AiProviderConfig(baseUrl = "https://generativelanguage.googleapis.com/v1beta/openai").normalizedCompletionsUrl()
+        )
+        assertEquals(
+            "https://proxy.example.com/custom/v1/chat/completions",
+            AiProviderConfig(baseUrl = "https://proxy.example.com/custom/v1/chat/completions").normalizedCompletionsUrl()
+        )
+
+        assertEquals("sk-1****abcd", AiProviderConfig(apiKey = "sk-1234567890abcd").maskedApiKey())
+        assertEquals("****", AiProviderConfig(apiKey = "short").maskedApiKey())
+        assertEquals("", AiProviderConfig(apiKey = "   ").maskedApiKey())
+    }
+
+    @Test
+    fun aiGeneratorExtractsJsonFromMarkdownAndProse() {
+        val fenced = """
+            好的，这是为您定制的菜谱：
+            ```json
+            {
+              "title": "香煎蒜蓉鸡胸",
+              "steps": ["加\"生抽\"和蒜末腌制 10 分钟", "小火两面各煎 {3} 分钟"]
+            }
+            ```
+            祝您用餐愉快！
+        """.trimIndent()
+        val extracted = AiRecipeGenerator.extractJsonObject(fenced)
+        assertTrue(extracted.startsWith("{"))
+        assertTrue(extracted.endsWith("}"))
+        assertTrue(extracted.contains("\"title\": \"香煎蒜蓉鸡胸\""))
+        assertTrue(extracted.contains("各煎 {3} 分钟"))
+    }
+
+    @Test
+    fun appUpdateCheckerComparesVersionsAndParsesMetaComment() {
+        assertTrue(AppUpdateChecker.isUpdateAvailable(currentVersionCode = 5, remoteVersionCode = 6))
+        assertFalse(AppUpdateChecker.isUpdateAvailable(currentVersionCode = 6, remoteVersionCode = 6))
+        assertFalse(AppUpdateChecker.isUpdateAvailable(currentVersionCode = 6, remoteVersionCode = 5))
+
+        val body = """
+            直接点击下方安装
+            <!-- VERSION_META:{"versionCode":6,"versionName":"1.5"} -->
+        """.trimIndent()
+        assertEquals(
+            "{\"versionCode\":6,\"versionName\":\"1.5\"}",
+            AppUpdateChecker.extractVersionMetaRaw(body)
+        )
+        assertEquals("25.2 MB", AppUpdateChecker.formatApkSize(26_396_529L))
+        assertEquals("", AppUpdateChecker.formatApkSize(0L))
     }
 }

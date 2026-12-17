@@ -25,12 +25,15 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.OndemandVideo
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VideoFile
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AssistChip
@@ -43,6 +46,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -50,6 +54,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -62,16 +67,19 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.ai.AiProviderConfig
 import com.example.ai.AiRecipeRequest
 import com.example.data.KitchenAppliance
 import com.example.data.RecipeDraft
 import com.example.data.RecipeVideoHelper
+import com.example.ui.components.AiProviderSettingsDialog
 import com.example.ui.components.BindVideoLinkDialog
 import com.example.ui.components.CategoryPill
 import com.example.ui.components.TutorialSearchLinksRow
@@ -99,13 +107,17 @@ private val TASTE_STYLES = listOf(
 @Composable
 fun AiRecipeGeneratorScreen(
     genState: AiRecipeGenState,
+    aiConfig: AiProviderConfig,
     ownedAppliances: Set<KitchenAppliance>,
     isBusy: Boolean,
     onBack: () -> Unit,
     onGenerate: (AiRecipeRequest) -> Unit,
     onReset: () -> Unit,
+    onSaveAiConfig: (AiProviderConfig) -> Unit,
+    onTestAiConnection: (AiProviderConfig, (Result<String>) -> Unit) -> Unit,
     onSaveDraft: (RecipeDraft) -> Unit,
     onOpenInEditor: (RecipeDraft) -> Unit,
+    onOpenImportFallback: () -> Unit,
     onNotify: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -115,6 +127,7 @@ fun AiRecipeGeneratorScreen(
     var servings by rememberSaveable { mutableIntStateOf(2) }
     var selectedStyle by rememberSaveable { mutableStateOf(TASTE_STYLES.first()) }
     var adaptToGear by rememberSaveable { mutableStateOf(true) }
+    var showSettingsDialog by remember { mutableStateOf(false) }
 
     // Optional video attachment before saving generated recipe
     var attachedVideoUrl by remember(genState) { mutableStateOf("") }
@@ -167,6 +180,17 @@ fun AiRecipeGeneratorScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = stringResource(R.string.action_back)
+                        )
+                    }
+                },
+                actions = {
+                    IconButton(
+                        onClick = { showSettingsDialog = true },
+                        modifier = Modifier.testTag("ai_gen_settings_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = "配置 AI 接口"
                         )
                     }
                 },
@@ -324,6 +348,67 @@ fun AiRecipeGeneratorScreen(
                             }
                         }
 
+                        Surface(
+                            onClick = { showSettingsDialog = true },
+                            color = if (aiConfig.isConfigured) {
+                                MaterialTheme.colorScheme.surfaceContainerLow
+                            } else {
+                                MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f)
+                            },
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("ai_gen_provider_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Tune,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Column {
+                                        Text(
+                                            text = if (aiConfig.isConfigured) {
+                                                "当前引擎：${aiConfig.preset().shortLabel} · ${aiConfig.modelName}"
+                                            } else {
+                                                "尚未配置 AI 接口密钥"
+                                            },
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = if (aiConfig.isConfigured) {
+                                                "密钥 ${aiConfig.maskedApiKey()}（仅保存在本机）"
+                                            } else {
+                                                "支持 DeepSeek / 通义千问 / 豆包 / 智谱 / Gemini 等"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = if (aiConfig.isConfigured) "切换" else "去配置",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+
                         Button(
                             onClick = {
                                 onGenerate(
@@ -350,7 +435,7 @@ fun AiRecipeGeneratorScreen(
                                     strokeWidth = 2.dp
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("AI 正在构思量化菜谱与火候…")
+                                Text("AI 正在生成菜谱…")
                             } else {
                                 Icon(
                                     imageVector = Icons.Rounded.AutoAwesome,
@@ -365,7 +450,49 @@ fun AiRecipeGeneratorScreen(
                 }
             }
 
-            // Error State
+            // Streaming Progress State
+            if (genState is AiRecipeGenState.Loading) {
+                item {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = MaterialTheme.shapes.large,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = genState.stageText,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                if (genState.receivedChars > 0) {
+                                    Text(
+                                        text = "${genState.receivedChars} 字",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                            LinearProgressIndicator(
+                                strokeCap = StrokeCap.Round,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Error State with Actionable Recovery & External AI Import Fallback
             if (genState is AiRecipeGenState.Error) {
                 item {
                     Surface(
@@ -387,7 +514,7 @@ fun AiRecipeGeneratorScreen(
                                     tint = MaterialTheme.colorScheme.error
                                 )
                                 Text(
-                                    text = "生成未能完成",
+                                    text = if (genState.isConfigMissing) "尚未配置 AI 接口" else "生成未能完成",
                                     style = MaterialTheme.typography.titleSmall,
                                     color = MaterialTheme.colorScheme.onErrorContainer,
                                     fontWeight = FontWeight.Bold
@@ -398,27 +525,80 @@ fun AiRecipeGeneratorScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onErrorContainer
                             )
-                            OutlinedButton(
-                                onClick = {
-                                    onGenerate(
-                                        AiRecipeRequest(
-                                            dishOrIngredients = dishPrompt,
-                                            servings = servings,
-                                            tastePreference = selectedStyle,
-                                            adaptToOwnedAppliances = adaptToGear,
-                                            ownedAppliances = ownedAppliances
-                                        )
-                                    )
-                                },
-                                shape = RoundedCornerShape(12.dp)
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Refresh,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("重新生成")
+                                if (genState.isConfigMissing) {
+                                    Button(
+                                        onClick = { showSettingsDialog = true },
+                                        shape = RoundedCornerShape(12.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Tune,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("配置 AI 接口")
+                                    }
+                                    FilledTonalButton(
+                                        onClick = onOpenImportFallback,
+                                        shape = RoundedCornerShape(12.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ContentPaste,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("免配置 · 去外部 AI 导入")
+                                    }
+                                } else {
+                                    OutlinedButton(
+                                        onClick = {
+                                            onGenerate(
+                                                AiRecipeRequest(
+                                                    dishOrIngredients = dishPrompt,
+                                                    servings = servings,
+                                                    tastePreference = selectedStyle,
+                                                    adaptToOwnedAppliances = adaptToGear,
+                                                    ownedAppliances = ownedAppliances
+                                                )
+                                            )
+                                        },
+                                        shape = RoundedCornerShape(12.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Refresh,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("重新生成")
+                                    }
+                                    OutlinedButton(
+                                        onClick = { showSettingsDialog = true },
+                                        shape = RoundedCornerShape(12.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Tune,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("检查接口配置")
+                                    }
+                                    TextButton(onClick = onOpenImportFallback) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ContentPaste,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("改用外部 AI 导入")
+                                    }
+                                }
                             }
                         }
                     }
@@ -683,6 +863,18 @@ fun AiRecipeGeneratorScreen(
             onSave = { url ->
                 showBindLinkDialog = false
                 attachedVideoUrl = url
+            }
+        )
+    }
+
+    if (showSettingsDialog) {
+        AiProviderSettingsDialog(
+            initialConfig = aiConfig,
+            onDismiss = { showSettingsDialog = false },
+            onTestConnection = onTestAiConnection,
+            onSave = { newConfig ->
+                onSaveAiConfig(newConfig)
+                showSettingsDialog = false
             }
         )
     }

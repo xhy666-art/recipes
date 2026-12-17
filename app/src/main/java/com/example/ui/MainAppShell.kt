@@ -115,7 +115,10 @@ fun AppRoot() {
                     "APPLICATION_KEY missing from CreationExtras"
                 }
                 val database = RecipeDatabase.getInstance(app)
-                JournalViewModel(app.applicationContext, RecipeRepository(database))
+                JournalViewModel(
+                    app.applicationContext,
+                    RecipeRepository(database, app.applicationContext)
+                )
             }
         }
     )
@@ -133,6 +136,8 @@ fun AppRoot() {
     val ownedAppliances by viewModel.ownedAppliances.collectAsStateWithLifecycle()
     val pendingImportedDraft by viewModel.pendingImportedDraft.collectAsStateWithLifecycle()
     val aiGenState by viewModel.aiGenState.collectAsStateWithLifecycle()
+    val aiProviderConfig by viewModel.aiProviderConfig.collectAsStateWithLifecycle()
+    val appUpdateState by viewModel.appUpdateState.collectAsStateWithLifecycle()
 
     val activeTimerCount = remember(kitchenTimers) {
         kitchenTimers.count { it.running || it.finished }
@@ -340,17 +345,26 @@ fun AppRoot() {
                                 else -> KitchenStatsScreen(
                                     recipes = allRecipes,
                                     logs = allLogs,
+                                    aiConfig = aiProviderConfig,
+                                    appUpdateState = appUpdateState,
                                     isBusy = isBusy,
                                     onOpenRecipe = { recipeId ->
                                         navController.navigate("recipe_detail/$recipeId")
                                     },
                                     onImportTemplates = viewModel::importStarterTemplates,
-                                    onExportBackup = { uri ->
-                                        viewModel.exportBackupToUri(context, uri, allRecipes, allLogs)
+                                    onSaveAiConfig = viewModel::updateAiProviderConfig,
+                                    onTestAiConnection = viewModel::testAiProviderConnection,
+                                    onExportFullZipBackup = { uri ->
+                                        viewModel.exportFullZipBackupToUri(context, uri, allRecipes, allLogs)
+                                    },
+                                    onExportLiteJsonBackup = { uri ->
+                                        viewModel.exportLiteJsonBackupToUri(context, uri, allRecipes, allLogs)
                                     },
                                     onRestoreBackup = { uri ->
                                         viewModel.restoreBackupFromUri(context, uri)
                                     },
+                                    onCheckForUpdates = viewModel::checkForAppUpdates,
+                                    onNotify = viewModel::emitMessage,
                                     contentPadding = innerPadding
                                 )
                             }
@@ -446,11 +460,14 @@ fun AppRoot() {
         composable(ROUTE_AI_GENERATOR) {
             AiRecipeGeneratorScreen(
                 genState = aiGenState,
+                aiConfig = aiProviderConfig,
                 ownedAppliances = ownedAppliances,
                 isBusy = isBusy,
                 onBack = { navController.popBackStack() },
                 onGenerate = viewModel::generateRecipeWithAi,
                 onReset = viewModel::resetAiGenerator,
+                onSaveAiConfig = viewModel::updateAiProviderConfig,
+                onTestAiConnection = viewModel::testAiProviderConnection,
                 onSaveDraft = { draft ->
                     viewModel.saveRecipe(draft) { savedId ->
                         viewModel.resetAiGenerator()
@@ -463,6 +480,13 @@ fun AppRoot() {
                     viewModel.resetAiGenerator()
                     navController.popBackStack()
                     navController.navigate("recipe_editor") {
+                        launchSingleTop = true
+                    }
+                },
+                onOpenImportFallback = {
+                    viewModel.resetAiGenerator()
+                    navController.popBackStack()
+                    navController.navigate(ROUTE_RECIPE_IMPORT) {
                         launchSingleTop = true
                     }
                 },

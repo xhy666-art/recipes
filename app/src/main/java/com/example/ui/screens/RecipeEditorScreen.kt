@@ -128,6 +128,9 @@ fun RecipeEditorScreen(
     var coverImageBase64 by remember(seedKey) {
         mutableStateOf(existingRecipe?.coverImageBase64 ?: initialDraft?.coverImageBase64)
     }
+    var coverImagePath by remember(seedKey) {
+        mutableStateOf(existingRecipe?.coverImagePath ?: initialDraft?.coverImagePath ?: "")
+    }
     var videoUrlInput by remember(seedKey) {
         mutableStateOf(existingRecipe?.videoUrl ?: initialDraft?.videoUrl ?: "")
     }
@@ -157,9 +160,13 @@ fun RecipeEditorScreen(
     ) { uri ->
         if (uri != null) {
             scope.launch {
-                val encoded = ImageCodec.encodeUriToCompactBase64(context, uri)
-                if (encoded != null) {
-                    coverImageBase64 = encoded
+                val savedPath = ImageCodec.savePickedImageAsWebp(context, uri)
+                if (!savedPath.isNullOrBlank()) {
+                    if (coverImagePath.isNotBlank() && coverImagePath != existingRecipe?.coverImagePath) {
+                        ImageCodec.deleteManagedImage(context, coverImagePath)
+                    }
+                    coverImagePath = savedPath
+                    coverImageBase64 = null
                 }
             }
         }
@@ -203,7 +210,12 @@ fun RecipeEditorScreen(
                 },
                 navigationIcon = {
                     IconButton(
-                        onClick = onBack,
+                        onClick = {
+                            if (coverImagePath.isNotBlank() && coverImagePath != existingRecipe?.coverImagePath) {
+                                ImageCodec.deleteManagedImage(context, coverImagePath)
+                            }
+                            onBack()
+                        },
                         modifier = Modifier.testTag("editor_back_button")
                     ) {
                         Icon(
@@ -255,6 +267,7 @@ fun RecipeEditorScreen(
                             .clip(MaterialTheme.shapes.large)
                     ) {
                         RecipeCoverImage(
+                            coverImagePath = coverImagePath,
                             coverImageBase64 = coverImageBase64,
                             coverPreset = coverPreset,
                             category = category,
@@ -287,9 +300,15 @@ fun RecipeEditorScreen(
                             Text(stringResource(R.string.editor_pick_photo))
                         }
 
-                        if (!coverImageBase64.isNullOrBlank()) {
+                        if (coverImagePath.isNotBlank() || !coverImageBase64.isNullOrBlank()) {
                             OutlinedButton(
-                                onClick = { coverImageBase64 = null },
+                                onClick = {
+                                    if (coverImagePath.isNotBlank() && coverImagePath != existingRecipe?.coverImagePath) {
+                                        ImageCodec.deleteManagedImage(context, coverImagePath)
+                                    }
+                                    coverImagePath = ""
+                                    coverImageBase64 = null
+                                },
                                 shape = RoundedCornerShape(12.dp)
                             ) {
                                 Icon(
@@ -309,8 +328,12 @@ fun RecipeEditorScreen(
                     ) {
                         CoverPreset.entries.forEach { preset ->
                             FilterChip(
-                                selected = coverImageBase64 == null && coverPreset == preset,
+                                selected = coverImagePath.isBlank() && coverImageBase64 == null && coverPreset == preset,
                                 onClick = {
+                                    if (coverImagePath.isNotBlank() && coverImagePath != existingRecipe?.coverImagePath) {
+                                        ImageCodec.deleteManagedImage(context, coverImagePath)
+                                    }
+                                    coverImagePath = ""
                                     coverImageBase64 = null
                                     coverPreset = preset
                                 },
@@ -754,6 +777,7 @@ fun RecipeEditorScreen(
                                 favorite = favorite,
                                 coverPreset = coverPreset,
                                 coverImageBase64 = coverImageBase64,
+                                coverImagePath = coverImagePath,
                                 videoUrl = RecipeVideoHelper.extractVideoUrl(videoUrlInput),
                                 localVideoPath = localVideoPath
                             )

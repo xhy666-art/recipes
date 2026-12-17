@@ -10,23 +10,41 @@ data class BackupPayload(
 
 data class BackupRestoreSummary(
     val recipeCount: Int,
-    val logCount: Int
+    val logCount: Int,
+    val imageCount: Int = 0,
+    val videoCount: Int = 0
+)
+
+data class BackupExportSummary(
+    val recipeCount: Int,
+    val logCount: Int,
+    val imageCount: Int,
+    val videoCount: Int,
+    val skippedVideoCount: Int = 0,
+    val isFullArchive: Boolean
 )
 
 /**
- * Versioned local JSON backup & restore codec, plus human/importer-friendly single recipe share text.
+ * Versioned local JSON/ZIP backup & restore codec, plus human/importer-friendly single recipe share text.
  */
 object RecipeBackupCodec {
 
-    private const val SCHEMA_VERSION = 1
+    private const val SCHEMA_VERSION = 2
 
     fun exportToJson(
         recipes: List<Recipe>,
-        logs: List<CookingLog>
+        logs: List<CookingLog>,
+        format: String = "json_lite",
+        recipeImageEntries: Map<String, String> = emptyMap(),
+        logImageEntries: Map<String, String> = emptyMap(),
+        recipeVideoEntries: Map<String, String> = emptyMap(),
+        inlineRecipeBase64: Map<String, String> = emptyMap(),
+        inlineLogBase64: Map<String, String> = emptyMap()
     ): String {
         val root = JSONObject()
         root.put("app", "私房味记")
         root.put("schemaVersion", SCHEMA_VERSION)
+        root.put("format", format)
         root.put("exportedAtMillis", System.currentTimeMillis())
 
         val recipesArray = JSONArray()
@@ -47,12 +65,23 @@ object RecipeBackupCodec {
                 put("bestRating", recipe.bestRating)
                 put("latestRating", recipe.latestRating)
                 put("coverPreset", recipe.coverPreset)
-                if (!recipe.coverImageBase64.isNullOrBlank()) {
-                    put("coverImageBase64", recipe.coverImageBase64)
+
+                val zipImg = recipeImageEntries[recipe.id].orEmpty()
+                val inlineImg = inlineRecipeBase64[recipe.id] ?: recipe.coverImageBase64
+                if (zipImg.isNotBlank()) {
+                    put("coverImageZipEntry", zipImg)
+                } else if (!inlineImg.isNullOrBlank()) {
+                    put("coverImageBase64", inlineImg)
                 }
+
                 if (recipe.videoUrl.isNotBlank()) {
                     put("videoUrl", recipe.videoUrl)
                 }
+                val zipVid = recipeVideoEntries[recipe.id].orEmpty()
+                if (zipVid.isNotBlank()) {
+                    put("localVideoZipEntry", zipVid)
+                }
+
                 put("createdAtMillis", recipe.createdAtMillis)
                 put("updatedAtMillis", recipe.updatedAtMillis)
             }
@@ -72,9 +101,15 @@ object RecipeBackupCodec {
                 put("seasoningBalance", log.seasoningBalance)
                 put("whatWorked", log.whatWorked)
                 put("nextAdjustment", log.nextAdjustment)
-                if (!log.photoBase64.isNullOrBlank()) {
-                    put("photoBase64", log.photoBase64)
+
+                val zipPhoto = logImageEntries[log.id].orEmpty()
+                val inlinePhoto = inlineLogBase64[log.id] ?: log.photoBase64
+                if (zipPhoto.isNotBlank()) {
+                    put("photoZipEntry", zipPhoto)
+                } else if (!inlinePhoto.isNullOrBlank()) {
+                    put("photoBase64", inlinePhoto)
                 }
+
                 put("appliedToRecipe", log.appliedToRecipe)
                 put("createdAtMillis", log.createdAtMillis)
                 put("updatedAtMillis", log.updatedAtMillis)
@@ -86,7 +121,11 @@ object RecipeBackupCodec {
         return root.toString(2)
     }
 
-    fun parseBackupJson(rawJson: String): Result<BackupPayload> {
+    fun parseBackupJson(
+        rawJson: String,
+        imageEntryToPath: Map<String, String> = emptyMap(),
+        videoEntryToPath: Map<String, String> = emptyMap()
+    ): Result<BackupPayload> {
         return runCatching {
             val trimmed = rawJson.trim()
             require(trimmed.isNotEmpty()) { "备份文件为空" }
@@ -104,6 +143,26 @@ object RecipeBackupCodec {
                 val title = obj.optString("title").trim().take(80)
                 if (id.isEmpty() || title.isEmpty()) continue
                 validRecipeIds.add(id)
+
+                val imageEntry = obj.optString("coverImageZipEntry").trim()
+                val mappedImagePath = if (imageEntry.isNotEmpty()) {
+                    imageEntryToPath[imageEntry].orEmpty()
+                } else {
+                    ""
+                }
+                val videoEntry = obj.optString("localVideoZipEntry").trim()
+                val mappedVideoPath = if (videoEntry.isNotEmpty()) {
+                    videoEntryToPath[videoEntry].orEmpty()
+                } else {
+                    ""
+                }
+                val legacyBase64 = if (mappedImagePath.isNotEmpty()) {
+                    null
+                } else {
+                    obj.optString("coverImageBase64")
+                        .takeIf { it.isNotBlank() && it.length <= 90_000 }
+                }
+
                 recipes.add(
                     RecipeEntity(
                         id = id,
@@ -121,10 +180,10 @@ object RecipeBackupCodec {
                         bestRating = obj.optLong("bestRating", 0L).coerceIn(0L, 5L),
                         latestRating = obj.optLong("latestRating", 0L).coerceIn(0L, 5L),
                         coverPreset = CoverPreset.fromRaw(obj.optString("coverPreset")).name,
-                        coverImageBase64 = obj.optString("coverImageBase64")
-                            .takeIf { it.isNotBlank() && it.length <= 90_000 },
+                        coverImageBase64 = legacyBase64,
+                        coverImagePath = mappedImagePath,
                         videoUrl = RecipeVideoHelper.extractVideoUrl(obj.optString("videoUrl")),
-                        localVideoPath = "",
+                        localVideoPath = mappedVideoPath,
                         createdAtMillis = obj.optLong("createdAtMillis", now),
                         updatedAtMillis = obj.optLong("updatedAtMillis", now)
                     )
@@ -139,6 +198,20 @@ object RecipeBackupCodec {
                 val id = obj.optString("id").trim()
                 val recipeId = obj.optString("recipeId").trim()
                 if (id.isEmpty() || recipeId !in validRecipeIds) continue
+
+                val photoEntry = obj.optString("photoZipEntry").trim()
+                val mappedPhotoPath = if (photoEntry.isNotEmpty()) {
+                    imageEntryToPath[photoEntry].orEmpty()
+                } else {
+                    ""
+                }
+                val legacyPhotoBase64 = if (mappedPhotoPath.isNotEmpty()) {
+                    null
+                } else {
+                    obj.optString("photoBase64")
+                        .takeIf { it.isNotBlank() && it.length <= 90_000 }
+                }
+
                 logs.add(
                     CookingLogEntity(
                         id = id,
@@ -150,8 +223,8 @@ object RecipeBackupCodec {
                         seasoningBalance = SeasoningBalance.fromRaw(obj.optString("seasoningBalance")).name,
                         whatWorked = obj.optString("whatWorked").take(400),
                         nextAdjustment = obj.optString("nextAdjustment").take(400),
-                        photoBase64 = obj.optString("photoBase64")
-                            .takeIf { it.isNotBlank() && it.length <= 90_000 },
+                        photoBase64 = legacyPhotoBase64,
+                        photoPath = mappedPhotoPath,
                         appliedToRecipe = obj.optBoolean("appliedToRecipe", false),
                         createdAtMillis = obj.optLong("createdAtMillis", now),
                         updatedAtMillis = obj.optLong("updatedAtMillis", now)

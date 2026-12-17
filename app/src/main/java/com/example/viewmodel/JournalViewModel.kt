@@ -5,14 +5,20 @@ import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
+import com.example.ai.AiConfigMissingException
+import com.example.ai.AiProviderConfig
+import com.example.ai.AiProviderPrefs
 import com.example.ai.AiRecipeGenerator
 import com.example.ai.AiRecipeRequest
+import com.example.data.AppUpdateChecker
+import com.example.data.AppUpdateState
 import com.example.data.CookingLog
 import com.example.data.CookingLogDraft
 import com.example.data.KitchenAppliance
 import com.example.data.KitchenEquipmentPrefs
 import com.example.data.Recipe
-import com.example.data.RecipeBackupCodec
+import com.example.data.RecipeBackupArchiveManager
 import com.example.data.RecipeCategory
 import com.example.data.RecipeDraft
 import com.example.data.RecipeMealPlanSelection
@@ -21,8 +27,7 @@ import com.example.data.RecipeVideoHelper
 import com.example.data.ShoppingItem
 import com.example.data.ShoppingListEngine
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -34,7 +39,6 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 sealed interface UiState<out T> {
     data object Loading : UiState<Nothing>
@@ -44,9 +48,15 @@ sealed interface UiState<out T> {
 
 sealed interface AiRecipeGenState {
     data object Idle : AiRecipeGenState
-    data object Loading : AiRecipeGenState
+    data class Loading(
+        val stageText: String = "正在连接 AI 厨师…",
+        val receivedChars: Int = 0
+    ) : AiRecipeGenState
     data class Success(val draft: RecipeDraft) : AiRecipeGenState
-    data class Error(val message: String) : AiRecipeGenState
+    data class Error(
+        val message: String,
+        val isConfigMissing: Boolean = false
+    ) : AiRecipeGenState
 }
 
 enum class RecipeSortMode(val label: String) {
@@ -132,31 +142,92 @@ class JournalViewModel(
     val pendingImportedDraft: StateFlow<RecipeDraft?> = _pendingImportedDraft.asStateFlow()
 
     private val aiRecipeGenerator by lazy { AiRecipeGenerator() }
+    private val _aiProviderConfig = MutableStateFlow(AiProviderPrefs.load(applicationContext))
+    val aiProviderConfig: StateFlow<AiProviderConfig> = _aiProviderConfig.asStateFlow()
+
     private val _aiGenState = MutableStateFlow<AiRecipeGenState>(AiRecipeGenState.Idle)
     val aiGenState: StateFlow<AiRecipeGenState> = _aiGenState.asStateFlow()
 
-    fun generateRecipeWithAi(request: AiRecipeRequest) {
+    private val _appUpdateState = MutableStateFlow<AppUpdateState>(AppUpdateState.Idle)
+    val appUpdateState: StateFlow<AppUpdateState> = _appUpdateState.asStateFlow()
+
+    private var aiGenJob: Job? = null
+
+    init {
         viewModelScope.launch {
-            _aiGenState.value = AiRecipeGenState.Loading
+            repository.migrateLegacyBase64ImagesToFiles(applicationContext)
+        }
+    }
+
+    fun updateAiProviderConfig(config: AiProviderConfig) {
+        AiProviderPrefs.save(applicationContext, config)
+        _aiProviderConfig.value = AiProviderPrefs.load(applicationContext)
+        _snackbarMessages.tryEmit("已保存 AI 接口配置（${_aiProviderConfig.value.preset().shortLabel}）")
+    }
+
+    fun testAiProviderConnection(config: AiProviderConfig, onResult: (Result<String>) -> Unit) {
+        viewModelScope.launch {
+            val res = aiRecipeGenerator.testConnection(config)
+            onResult(res)
+        }
+    }
+
+    fun generateRecipeWithAi(request: AiRecipeRequest) {
+        aiGenJob?.cancel()
+        aiGenJob = viewModelScope.launch {
+            val config = _aiProviderConfig.value
+            _aiGenState.value = AiRecipeGenState.Loading(
+                stageText = if (config.isConfigured) {
+                    "正在连接 ${config.preset().shortLabel}（${config.modelName}）…"
+                } else {
+                    "正在检查 AI 接口配置…"
+                },
+                receivedChars = 0
+            )
             try {
-                val draft = aiRecipeGenerator.generateRecipe(request)
+                val draft = aiRecipeGenerator.generateRecipe(
+                    request = request,
+                    config = config,
+                    onProgress = { progress ->
+                        _aiGenState.value = AiRecipeGenState.Loading(
+                            stageText = progress.stageText,
+                            receivedChars = progress.receivedChars
+                        )
+                    }
+                )
                 _aiGenState.value = AiRecipeGenState.Success(draft)
-            } catch (e: TimeoutCancellationException) {
-                Log.e(TAG, "AI recipe generation timed out", e)
-                _aiGenState.value = AiRecipeGenState.Error("生成超时，请检查网络后点击重新生成。")
+            } catch (e: AiConfigMissingException) {
+                _aiGenState.value = AiRecipeGenState.Error(
+                    message = e.message ?: "尚未配置 AI 接口密钥",
+                    isConfigMissing = true
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "AI recipe generation failed", e)
                 _aiGenState.value = AiRecipeGenState.Error(
-                    e.localizedMessage ?: "AI 菜谱生成失败，请检查网络连接后重试。"
+                    message = AiRecipeGenerator.mapExceptionToChinese(e),
+                    isConfigMissing = false
                 )
             }
         }
     }
 
     fun resetAiGenerator() {
+        aiGenJob?.cancel()
         _aiGenState.value = AiRecipeGenState.Idle
+    }
+
+    fun checkForAppUpdates() {
+        if (_appUpdateState.value is AppUpdateState.Checking) return
+        viewModelScope.launch {
+            _appUpdateState.value = AppUpdateState.Checking
+            val result = AppUpdateChecker.checkForUpdates(
+                currentVersionCode = BuildConfig.VERSION_CODE,
+                currentVersionName = BuildConfig.VERSION_NAME
+            )
+            _appUpdateState.value = result
+        }
     }
 
     fun bindLocalVideoToRecipe(recipeId: String, sourceUri: Uri) {
@@ -411,7 +482,7 @@ class JournalViewModel(
         }
     }
 
-    fun exportBackupToUri(
+    fun exportFullZipBackupToUri(
         context: Context,
         uri: Uri,
         recipes: List<Recipe>,
@@ -419,18 +490,37 @@ class JournalViewModel(
     ) {
         viewModelScope.launch {
             _isBusy.value = true
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    val json = RecipeBackupCodec.exportToJson(recipes, logs)
-                    context.contentResolver.openOutputStream(uri)?.use { stream ->
-                        stream.write(json.toByteArray(Charsets.UTF_8))
-                        stream.flush()
-                    } ?: error("无法写入所选备份文件")
-                }
-            }
+            val result = RecipeBackupArchiveManager.exportFullZipArchive(context, uri, recipes, logs)
             _isBusy.value = false
-            result.onSuccess {
-                _snackbarMessages.tryEmit("已成功导出 ${recipes.size} 道菜谱与 ${logs.size} 条复盘备份")
+            result.onSuccess { summary ->
+                _snackbarMessages.tryEmit(
+                    "完整备份成功：${summary.recipeCount} 道菜谱、${summary.imageCount} 张图片、${summary.videoCount} 个本地视频"
+                )
+            }.onFailure { err ->
+                _snackbarMessages.tryEmit(err.localizedMessage ?: "导出完整备份失败，请重试")
+            }
+        }
+    }
+
+    fun exportLiteJsonBackupToUri(
+        context: Context,
+        uri: Uri,
+        recipes: List<Recipe>,
+        logs: List<CookingLog>
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val result = RecipeBackupArchiveManager.exportLiteJsonBackup(context, uri, recipes, logs)
+            _isBusy.value = false
+            result.onSuccess { summary ->
+                val videoHint = if (summary.skippedVideoCount > 0) {
+                    "（含 ${summary.skippedVideoCount} 个本地视频未打包，如需完整迁移请使用 ZIP 备份）"
+                } else {
+                    ""
+                }
+                _snackbarMessages.tryEmit(
+                    "已导出轻量 JSON 备份：${summary.recipeCount} 道菜谱、${summary.logCount} 条复盘$videoHint"
+                )
             }.onFailure { err ->
                 _snackbarMessages.tryEmit(err.localizedMessage ?: "导出备份失败，请重试")
             }
@@ -440,22 +530,22 @@ class JournalViewModel(
     fun restoreBackupFromUri(context: Context, uri: Uri) {
         viewModelScope.launch {
             _isBusy.value = true
-            val readAndParse = withContext(Dispatchers.IO) {
-                runCatching {
-                    val raw = context.contentResolver.openInputStream(uri)?.use { stream ->
-                        stream.bufferedReader(Charsets.UTF_8).readText()
-                    } ?: error("无法读取所选备份文件")
-                    RecipeBackupCodec.parseBackupJson(raw).getOrThrow()
-                }
-            }
-            val result = readAndParse.fold(
-                onSuccess = { payload -> repository.restoreBackup(payload) },
+            val staged = RecipeBackupArchiveManager.readAndStageRestoreBackup(context, uri)
+            val result = staged.fold(
+                onSuccess = { (payload, summary) ->
+                    repository.restoreBackup(payload).map { summary }
+                },
                 onFailure = { Result.failure(it) }
             )
             _isBusy.value = false
             result.onSuccess { summary ->
+                val mediaParts = buildList {
+                    if (summary.imageCount > 0) add("${summary.imageCount} 张图片")
+                    if (summary.videoCount > 0) add("${summary.videoCount} 个短视频")
+                }
+                val suffix = if (mediaParts.isEmpty()) "" else "、${mediaParts.joinToString("、")}"
                 _snackbarMessages.tryEmit(
-                    "恢复成功：已同步 ${summary.recipeCount} 道菜谱与 ${summary.logCount} 条复盘"
+                    "恢复成功：已同步 ${summary.recipeCount} 道菜谱、${summary.logCount} 条复盘$suffix"
                 )
             }.onFailure { err ->
                 _snackbarMessages.tryEmit(err.localizedMessage ?: "恢复失败，请确认是私房味记备份文件")

@@ -23,13 +23,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -44,14 +47,20 @@ import java.util.Locale
 
 @Composable
 fun RecipeCoverImage(
-    coverImageBase64: String?,
+    coverImagePath: String = "",
+    coverImageBase64: String? = null,
     coverPreset: CoverPreset,
     category: RecipeCategory,
     contentDescription: String,
     modifier: Modifier = Modifier
 ) {
-    val decodedBitmap = remember(coverImageBase64) {
-        ImageCodec.decodeBase64ToImageBitmap(coverImageBase64)
+    val context = LocalContext.current
+    val decodedBitmap by produceState<ImageBitmap?>(
+        initialValue = ImageCodec.getCachedImageBitmap(coverImagePath, coverImageBase64),
+        key1 = coverImagePath,
+        key2 = coverImageBase64
+    ) {
+        value = ImageCodec.loadImageBitmapAsync(context, coverImagePath, coverImageBase64)
     }
 
     Box(modifier = modifier) {
@@ -110,6 +119,33 @@ fun RecipeCoverImage(
                 }
             }
         }
+    }
+}
+
+@Composable
+fun LocalAsyncPhoto(
+    imagePath: String,
+    legacyBase64: String?,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Crop
+) {
+    val context = LocalContext.current
+    val decodedBitmap by produceState<ImageBitmap?>(
+        initialValue = ImageCodec.getCachedImageBitmap(imagePath, legacyBase64),
+        key1 = imagePath,
+        key2 = legacyBase64
+    ) {
+        value = ImageCodec.loadImageBitmapAsync(context, imagePath, legacyBase64)
+    }
+
+    decodedBitmap?.let { bitmap ->
+        Image(
+            bitmap = bitmap,
+            contentDescription = contentDescription,
+            modifier = modifier,
+            contentScale = contentScale
+        )
     }
 }
 

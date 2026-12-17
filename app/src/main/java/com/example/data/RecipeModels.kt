@@ -82,6 +82,7 @@ data class Recipe(
     val latestRating: Long = 0L,
     val coverPreset: String = CoverPreset.NONE.name,
     val coverImageBase64: String? = null,
+    val coverImagePath: String = "",
     val videoUrl: String = "",
     val localVideoPath: String = "",
     val createdAtMillis: Long = 0L,
@@ -104,6 +105,7 @@ data class CookingLog(
     val whatWorked: String = "",
     val nextAdjustment: String = "",
     val photoBase64: String? = null,
+    val photoPath: String = "",
     val appliedToRecipe: Boolean = false,
     val createdAtMillis: Long = 0L,
     val updatedAtMillis: Long = 0L
@@ -126,6 +128,7 @@ data class RecipeDraft(
     val favorite: Boolean,
     val coverPreset: CoverPreset,
     val coverImageBase64: String?,
+    val coverImagePath: String = "",
     val videoUrl: String = "",
     val localVideoPath: String = ""
 )
@@ -138,5 +141,6 @@ data class CookingLogDraft(
     val whatWorked: String,
     val nextAdjustment: String,
     val photoBase64: String?,
-    val syncAdjustmentToRecipe: Boolean
+    val syncAdjustmentToRecipe: Boolean,
+    val photoPath: String = ""
 )

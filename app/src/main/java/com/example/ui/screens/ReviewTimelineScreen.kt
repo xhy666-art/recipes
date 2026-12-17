@@ -1,7 +1,6 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -49,9 +48,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.CookingLog
-import com.example.data.ImageCodec
 import com.example.data.Recipe
 import com.example.ui.components.HeatBadge
+import com.example.ui.components.LocalAsyncPhoto
 import com.example.ui.components.RatingStarsRow
 import com.example.ui.components.SeasoningBadge
 import com.example.ui.components.formatJournalDate
@@ -291,10 +290,6 @@ fun CookingLogTimelineCard(
     onPromoteTip: (() -> Unit)?,
     onDeleteLog: () -> Unit
 ) {
-    val photoBitmap = remember(log.photoBase64) {
-        ImageCodec.decodeBase64ToImageBitmap(log.photoBase64)
-    }
-
     Card(
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(
@@ -377,9 +372,10 @@ fun CookingLogTimelineCard(
                 SeasoningBadge(seasoningBalance = log.seasoningBalanceEnum())
             }
 
-            if (photoBitmap != null) {
-                Image(
-                    bitmap = photoBitmap,
+            if (log.photoPath.isNotBlank() || !log.photoBase64.isNullOrBlank()) {
+                LocalAsyncPhoto(
+                    imagePath = log.photoPath,
+                    legacyBase64 = log.photoBase64,
                     contentDescription = "${log.recipeTitle} 成品照片",
                     modifier = Modifier
                         .fillMaxWidth()

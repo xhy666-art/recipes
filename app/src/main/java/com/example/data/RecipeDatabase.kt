@@ -37,6 +37,7 @@ data class RecipeEntity(
     val latestRating: Long,
     val coverPreset: String,
     val coverImageBase64: String?,
+    val coverImagePath: String = "",
     val videoUrl: String = "",
     val localVideoPath: String = "",
     val createdAtMillis: Long,
@@ -59,6 +60,7 @@ data class RecipeEntity(
         latestRating = latestRating,
         coverPreset = coverPreset,
         coverImageBase64 = coverImageBase64,
+        coverImagePath = coverImagePath,
         videoUrl = videoUrl,
         localVideoPath = localVideoPath,
         createdAtMillis = createdAtMillis,
@@ -89,6 +91,7 @@ data class CookingLogEntity(
     val whatWorked: String,
     val nextAdjustment: String,
     val photoBase64: String?,
+    val photoPath: String = "",
     val appliedToRecipe: Boolean,
     val createdAtMillis: Long,
     val updatedAtMillis: Long
@@ -104,6 +107,7 @@ data class CookingLogEntity(
         whatWorked = whatWorked,
         nextAdjustment = nextAdjustment,
         photoBase64 = photoBase64,
+        photoPath = photoPath,
         appliedToRecipe = appliedToRecipe,
         createdAtMillis = createdAtMillis,
         updatedAtMillis = updatedAtMillis
@@ -210,6 +214,24 @@ interface RecipeDao {
     @Query("DELETE FROM cooking_logs WHERE id = :logId")
     suspend fun deleteCookingLogById(logId: String)
 
+    @Query("SELECT * FROM cooking_logs WHERE id = :logId LIMIT 1")
+    suspend fun getCookingLogById(logId: String): CookingLogEntity?
+
+    @Query("SELECT * FROM cooking_logs WHERE recipeId = :recipeId")
+    suspend fun getCookingLogsByRecipeId(recipeId: String): List<CookingLogEntity>
+
+    @Query("SELECT * FROM recipes WHERE coverImageBase64 IS NOT NULL AND coverImageBase64 != ''")
+    suspend fun getRecipesWithLegacyBase64(): List<RecipeEntity>
+
+    @Query("UPDATE recipes SET coverImagePath = :path, coverImageBase64 = NULL WHERE id = :id")
+    suspend fun migrateRecipeImageToFile(id: String, path: String)
+
+    @Query("SELECT * FROM cooking_logs WHERE photoBase64 IS NOT NULL AND photoBase64 != ''")
+    suspend fun getLogsWithLegacyBase64(): List<CookingLogEntity>
+
+    @Query("UPDATE cooking_logs SET photoPath = :path, photoBase64 = NULL WHERE id = :id")
+    suspend fun migrateLogPhotoToFile(id: String, path: String)
+
     @Query("SELECT * FROM shopping_items ORDER BY checked ASC, createdAtMillis ASC")
     fun observeShoppingItems(): Flow<List<ShoppingItemEntity>>
 
@@ -234,7 +256,7 @@ interface RecipeDao {
 
 @Database(
     entities = [RecipeEntity::class, CookingLogEntity::class, ShoppingItemEntity::class],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 @TypeConverters(StringListConverters::class)
@@ -267,6 +289,13 @@ abstract class RecipeDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `recipes` ADD COLUMN `coverImagePath` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `cooking_logs` ADD COLUMN `photoPath` TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         @Volatile
         private var INSTANCE: RecipeDatabase? = null
 
@@ -277,7 +306,7 @@ abstract class RecipeDatabase : RoomDatabase() {
                     RecipeDatabase::class.java,
                     "sifang_weiji_local.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { INSTANCE = it }
             }

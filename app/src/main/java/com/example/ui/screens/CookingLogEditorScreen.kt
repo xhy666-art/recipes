@@ -3,7 +3,6 @@ package com.example.ui.screens
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -63,6 +62,7 @@ import com.example.data.HeatControl
 import com.example.data.ImageCodec
 import com.example.data.Recipe
 import com.example.data.SeasoningBalance
+import com.example.ui.components.LocalAsyncPhoto
 import kotlinx.coroutines.launch
 
 private val QUICK_TWEAK_PROMPTS = listOf(
@@ -97,22 +97,22 @@ fun CookingLogEditorScreen(
     var seasoningBalance by remember { mutableStateOf(SeasoningBalance.JUST_RIGHT) }
     var whatWorked by remember { mutableStateOf("") }
     var nextAdjustment by remember { mutableStateOf("") }
-    var photoBase64 by remember { mutableStateOf<String?>(null) }
+    var photoPath by remember { mutableStateOf("") }
     var syncAdjustmentToRecipe by remember { mutableStateOf(true) }
 
     val selectedRecipe = recipes.firstOrNull { it.id == selectedRecipeId }
-    val decodedPhoto = remember(photoBase64) {
-        ImageCodec.decodeBase64ToImageBitmap(photoBase64)
-    }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
             scope.launch {
-                val encoded = ImageCodec.encodeUriToCompactBase64(context, uri)
-                if (encoded != null) {
-                    photoBase64 = encoded
+                val savedPath = ImageCodec.savePickedImageAsWebp(context, uri)
+                if (!savedPath.isNullOrBlank()) {
+                    if (photoPath.isNotBlank()) {
+                        ImageCodec.deleteManagedImage(context, photoPath)
+                    }
+                    photoPath = savedPath
                 }
             }
         }
@@ -130,7 +130,12 @@ fun CookingLogEditorScreen(
                 },
                 navigationIcon = {
                     IconButton(
-                        onClick = onBack,
+                        onClick = {
+                            if (photoPath.isNotBlank()) {
+                                ImageCodec.deleteManagedImage(context, photoPath)
+                            }
+                            onBack()
+                        },
                         modifier = Modifier.testTag("review_editor_back_button")
                     ) {
                         Icon(
@@ -293,9 +298,10 @@ fun CookingLogEditorScreen(
 
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (decodedPhoto != null) {
-                        Image(
-                            bitmap = decodedPhoto,
+                    if (photoPath.isNotBlank()) {
+                        LocalAsyncPhoto(
+                            imagePath = photoPath,
+                            legacyBase64 = null,
                             contentDescription = "本次成品照片预览",
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -327,9 +333,12 @@ fun CookingLogEditorScreen(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(stringResource(R.string.review_pick_photo))
                         }
-                        if (photoBase64 != null) {
+                        if (photoPath.isNotBlank()) {
                             OutlinedButton(
-                                onClick = { photoBase64 = null },
+                                onClick = {
+                                    ImageCodec.deleteManagedImage(context, photoPath)
+                                    photoPath = ""
+                                },
                                 shape = RoundedCornerShape(12.dp)
                             ) {
                                 Icon(
@@ -433,8 +442,9 @@ fun CookingLogEditorScreen(
                                 seasoningBalance = seasoningBalance,
                                 whatWorked = whatWorked.trim(),
                                 nextAdjustment = nextAdjustment.trim(),
-                                photoBase64 = photoBase64,
-                                syncAdjustmentToRecipe = syncAdjustmentToRecipe
+                                photoBase64 = null,
+                                syncAdjustmentToRecipe = syncAdjustmentToRecipe,
+                                photoPath = photoPath
                             )
                         )
                     },

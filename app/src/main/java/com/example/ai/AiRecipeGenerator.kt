@@ -1,28 +1,28 @@
 package com.example.ai
 
-import android.util.Log
 import com.example.data.CoverPreset
 import com.example.data.KitchenAppliance
 import com.example.data.RecipeCategory
 import com.example.data.RecipeDifficulty
 import com.example.data.RecipeDraft
-import com.google.firebase.Firebase
-import com.google.firebase.ai.GenerativeModel
-import com.google.firebase.ai.ai
-import com.google.firebase.ai.type.QuotaExceededException
-import com.google.firebase.ai.type.RequestTimeoutException
-import com.google.firebase.ai.type.Schema
-import com.google.firebase.ai.type.ServerException
-import com.google.firebase.ai.type.ThinkingLevel
-import com.google.firebase.ai.type.content
-import com.google.firebase.ai.type.generationConfig
-import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLException
 
 data class AiRecipeRequest(
     val dishOrIngredients: String,
@@ -32,81 +32,47 @@ data class AiRecipeRequest(
     val ownedAppliances: Set<KitchenAppliance> = emptySet()
 )
 
+data class AiStreamProgress(
+    val stageText: String,
+    val receivedChars: Int = 0
+)
+
+class AiConfigMissingException(message: String) : IllegalStateException(message)
+
+class AiFriendlyException(
+    message: String,
+    cause: Throwable? = null
+) : Exception(message, cause)
+
 /**
- * Gemini-backed structured Chinese recipe generator using Firebase AI Logic.
- * Uses gemini-4-hydrogen (ThinkingLevel.LOW) with automatic transient failover to gemini-3.5-flash-lite (ThinkingLevel.MINIMAL).
+ * Direct OpenAI-compatible HTTP / SSE recipe generator supporting user-provided API keys (BYOK)
+ * for DeepSeek, Qwen, Doubao, Zhipu GLM, SiliconFlow, Gemini OpenAI endpoint, or custom proxies.
  */
-class AiRecipeGenerator {
+class AiRecipeGenerator(
+    private val httpClient: OkHttpClient = DEFAULT_HTTP_CLIENT
+) {
 
-    private val recipeSchema: Schema by lazy {
-        Schema.obj(
-            properties = mapOf(
-                "title" to Schema.string(description = "地道简洁的中文菜名（不超过20字）"),
-                "summary" to Schema.string(description = "一句话风味简介，突出香气与口感"),
-                "category" to Schema.enumeration(
-                    values = RecipeCategory.entries.map { it.name },
-                    description = "菜品分类枚举值"
-                ),
-                "difficulty" to Schema.enumeration(
-                    values = RecipeDifficulty.entries.map { it.name },
-                    description = "制作难度枚举值"
-                ),
-                "cookTimeMinutes" to Schema.integer(description = "预计总用时（分钟）"),
-                "servings" to Schema.integer(description = "人份数"),
-                "ingredients" to Schema.array(
-                    items = Schema.string(),
-                    description = "食材与具体用量列表，每项如“五花肉 500g”或“生抽 2勺”"
-                ),
-                "steps" to Schema.array(
-                    items = Schema.string(),
-                    description = "清晰的分步做法，尽量写清火候（小火/中火/大火）与具体分钟数，方便自动识别计时"
-                ),
-                "keyTips" to Schema.string(description = "2~3条最关键的避坑技巧或大厨秘诀")
-            )
-        )
-    }
-
-    private fun buildConfig(level: ThinkingLevel) = generationConfig {
-        responseMimeType = "application/json"
-        responseSchema = recipeSchema
-        maxOutputTokens = 4096
-        thinkingConfig = thinkingConfig {
-            thinkingLevel = level
-        }
-    }
-
-    private val systemPrompt = content {
-        text(
-            """
-            你是一位经验丰富的中餐私房主厨兼家庭厨房教练，擅长写出新手零失败、精准量化、步骤清晰的中文家庭菜谱。
-            要求：
-            1. 全部使用简体中文输出，严格遵循 JSON 结构。
-            2. 食材清单必须写清具体用量（克、勺、个、ml 等），便于份量换算和买菜清单合并。
-            3. 烹饪步骤按顺序编号逻辑清晰（步骤文本本身不要带多余序号），关键环节写明火候（如小火/中小火/大火）和准确时间（如“焯水 3 分钟”、“小火焖炖 20 分钟”）。
-            4. 如果用户指定了有限厨具（如只有电煮锅、电饭煲、空气炸锅等），步骤和秘诀必须直接适配这些厨具，避免要求使用用户没有的设备。
-            """.trimIndent()
-        )
-    }
-
-    private val primaryModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = "gemini-4-hydrogen",
-            generationConfig = buildConfig(ThinkingLevel.LOW),
-            systemInstruction = systemPrompt
-        )
-    }
-
-    private val fallbackModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = "gemini-3.5-flash-lite",
-            generationConfig = buildConfig(ThinkingLevel.MINIMAL),
-            systemInstruction = systemPrompt
-        )
-    }
-
-    suspend fun generateRecipe(request: AiRecipeRequest): RecipeDraft {
+    suspend fun generateRecipe(
+        request: AiRecipeRequest,
+        config: AiProviderConfig,
+        onProgress: (AiStreamProgress) -> Unit = {}
+    ): RecipeDraft = withContext(Dispatchers.IO) {
         val cleanInput = request.dishOrIngredients.trim()
-        require(cleanInput.isNotEmpty()) { "请先输入想做的菜名或手头食材" }
+        if (cleanInput.isEmpty()) {
+            throw AiFriendlyException("请先输入想做的菜名或手头食材。")
+        }
+        if (!config.isConfigured) {
+            throw AiConfigMissingException(
+                "尚未配置 AI 接口密钥，请先填写 DeepSeek / 通义千问 / 豆包等 API Key，或点击下方免配置「去外部 AI 生成并导入」。"
+            )
+        }
+
+        val endpointUrl = config.normalizedCompletionsUrl()
+        if (!endpointUrl.startsWith("http://", ignoreCase = true) &&
+            !endpointUrl.startsWith("https://", ignoreCase = true)
+        ) {
+            throw AiFriendlyException("接口地址格式不正确，请以 https:// 或 http:// 开头。")
+        }
 
         val equipmentContext = if (request.adaptToOwnedAppliances && request.ownedAppliances.isNotEmpty()) {
             val gearText = request.ownedAppliances.joinToString("、") { it.label }
@@ -116,140 +82,463 @@ class AiRecipeGenerator {
         }
 
         val userPrompt = """
-            请为我生成一道私房菜谱：
+            请为我生成一道私房菜谱，并严格只返回纯 JSON 对象：
             - 想做的菜品或现有食材：$cleanInput
             - 目标份量：${request.servings.coerceIn(1, 12)} 人份
             - 口味/风格偏好：${request.tastePreference}
             - 厨具条件：$equipmentContext
         """.trimIndent()
 
-        val rawJson = runWithFallback { model ->
-            val buffer = StringBuilder()
-            model.generateContentStream(userPrompt).collect { chunk ->
-                val delta = chunk.text
-                if (!delta.isNullOrEmpty()) {
-                    buffer.append(delta)
+        val payload = JSONObject().apply {
+            put("model", config.modelName.trim())
+            put("stream", true)
+            put("temperature", 0.7)
+            put("max_tokens", 2048)
+            put(
+                "messages",
+                JSONArray().apply {
+                    put(
+                        JSONObject().apply {
+                            put("role", "system")
+                            put("content", SYSTEM_PROMPT)
+                        }
+                    )
+                    put(
+                        JSONObject().apply {
+                            put("role", "user")
+                            put("content", userPrompt)
+                        }
+                    )
                 }
-            }
-            buffer.toString()
+            )
         }
 
-        if (rawJson.isBlank()) {
-            error("AI 未返回有效菜谱内容，请重试。")
-        }
+        onProgress(AiStreamProgress("正在连接 ${config.preset().shortLabel}（${config.modelName.trim()}）…", 0))
 
-        return parseStructuredRecipeJson(rawJson, fallbackServings = request.servings)
-    }
+        val httpRequest = Request.Builder()
+            .url(endpointUrl)
+            .addHeader("Authorization", "Bearer ${config.apiKey.trim()}")
+            .addHeader("Content-Type", "application/json; charset=utf-8")
+            .addHeader("Accept", "text/event-stream, application/json")
+            .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .build()
 
-    private fun parseStructuredRecipeJson(rawJson: String, fallbackServings: Int): RecipeDraft {
-        val json = JSONObject(rawJson)
-        val title = json.optString("title").trim().take(40)
-        require(title.isNotEmpty()) { "生成的菜谱缺少菜名，请重试。" }
-
-        val category = RecipeCategory.fromRaw(json.optString("category"))
-        val difficulty = RecipeDifficulty.fromRaw(json.optString("difficulty"))
-        val cookTime = json.optInt("cookTimeMinutes", 25).coerceIn(3, 480)
-        val servings = json.optInt("servings", fallbackServings).coerceIn(1, 20)
-        val summary = json.optString("summary").trim().take(300)
-        val keyTips = json.optString("keyTips").trim().take(500)
-
-        val ingredientsArray = json.optJSONArray("ingredients")
-        val ingredients = buildList {
-            if (ingredientsArray != null) {
-                for (i in 0 until minOf(ingredientsArray.length(), 40)) {
-                    val item = ingredientsArray.optString(i).trim()
-                    if (item.isNotEmpty()) add(item)
-                }
+        val call = httpClient.newCall(httpRequest)
+        val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+            if (cause != null) {
+                call.cancel()
             }
         }
 
-        val stepsArray = json.optJSONArray("steps")
-        val steps = buildList {
-            if (stepsArray != null) {
-                for (i in 0 until minOf(stepsArray.length(), 30)) {
-                    val step = stepsArray.optString(i)
-                        .trim()
-                        .replace(Regex("^\\d{1,2}[.、)）]\\s*"), "")
-                    if (step.isNotEmpty()) add(step)
-                }
-            }
-        }
-
-        val preset = when {
-            title.contains("红烧") || title.contains("炖") || title.contains("焖") || category == RecipeCategory.SOUP ->
-                CoverPreset.BRAISED
-            category == RecipeCategory.HOME_COOKING || category == RecipeCategory.QUICK_MEAL ->
-                CoverPreset.TOMATO
-            else -> CoverPreset.KITCHEN
-        }
-
-        return RecipeDraft(
-            id = null,
-            title = title,
-            category = category,
-            difficulty = difficulty,
-            cookTimeMinutes = cookTime,
-            servings = servings,
-            summary = summary,
-            ingredients = ingredients,
-            steps = steps,
-            keyTips = keyTips,
-            favorite = false,
-            coverPreset = preset,
-            coverImageBase64 = null
-        )
-    }
-
-    private fun isTransientAiFailure(e: Exception): Boolean {
-        if (e is RequestTimeoutException || e is QuotaExceededException) {
-            return true
-        }
-        if (e is ServerException) {
-            val message = e.message.orEmpty().lowercase()
-            if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
-                return false
-            }
-            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
-                TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
-        }
-        return false
-    }
-
-    private suspend fun <T> runWithFallback(
-        block: suspend (GenerativeModel) -> T
-    ): T {
         try {
-            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primaryModel) }
-        } catch (e: TimeoutCancellationException) {
-            currentCoroutineContext().ensureActive()
-            Log.w(TAG, "Primary model timed out after ${PRIMARY_TIMEOUT_MS}ms; falling back", e)
+            val rawModelOutput = call.execute().use { response ->
+                if (!response.isSuccessful) {
+                    val errorBody = response.body?.string().orEmpty().take(1200)
+                    throw AiFriendlyException(mapHttpErrorToChinese(response.code, errorBody))
+                }
+
+                val body = response.body ?: throw AiFriendlyException("服务端返回内容为空，请稍后重试。")
+                val contentType = response.header("Content-Type").orEmpty().lowercase()
+                val reader = body.charStream().buffered()
+
+                if ("text/event-stream" in contentType) {
+                    consumeSseStream(reader, onProgress)
+                } else {
+                    consumeFlexibleResponse(reader, onProgress)
+                }
+            }
+
+            if (rawModelOutput.isBlank()) {
+                throw AiFriendlyException("AI 未返回有效菜谱内容，请检查模型名是否正确后重试。")
+            }
+
+            onProgress(AiStreamProgress("正在整理食材清单与烹饪步骤…", rawModelOutput.length))
+            val jsonObjectText = extractJsonObject(rawModelOutput)
+            parseStructuredRecipeJson(jsonObjectText, fallbackServings = request.servings)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: AiConfigMissingException) {
+            throw e
+        } catch (e: AiFriendlyException) {
+            throw e
+        } catch (e: Exception) {
+            throw AiFriendlyException(mapExceptionToChinese(e), e)
+        } finally {
+            cancelHandle?.dispose()
+        }
+    }
+
+    suspend fun testConnection(config: AiProviderConfig): Result<String> = withContext(Dispatchers.IO) {
+        if (!config.isConfigured) {
+            return@withContext Result.failure(
+                AiConfigMissingException("请先填写完整的接口地址、模型名称与 API Key。")
+            )
+        }
+        val endpointUrl = config.normalizedCompletionsUrl()
+        if (!endpointUrl.startsWith("http://", ignoreCase = true) &&
+            !endpointUrl.startsWith("https://", ignoreCase = true)
+        ) {
+            return@withContext Result.failure(
+                AiFriendlyException("接口地址格式不正确，请以 https:// 或 http:// 开头。")
+            )
+        }
+
+        val payload = JSONObject().apply {
+            put("model", config.modelName.trim())
+            put("stream", false)
+            put("max_tokens", 16)
+            put(
+                "messages",
+                JSONArray().apply {
+                    put(
+                        JSONObject().apply {
+                            put("role", "user")
+                            put("content", "请仅回复 OK")
+                        }
+                    )
+                }
+            )
+        }
+
+        val request = Request.Builder()
+            .url(endpointUrl)
+            .addHeader("Authorization", "Bearer ${config.apiKey.trim()}")
+            .addHeader("Content-Type", "application/json; charset=utf-8")
+            .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+
+        val call = httpClient.newCall(request)
+        val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+            if (cause != null) call.cancel()
+        }
+
+        val startNanos = System.nanoTime()
+        try {
+            call.execute().use { response ->
+                val rawBody = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    return@withContext Result.failure(
+                        AiFriendlyException(mapHttpErrorToChinese(response.code, rawBody.take(1200)))
+                    )
+                }
+                val json = JSONObject(rawBody)
+                val reply = extractAssistantMessageFromJson(json)
+                if (reply.isBlank() && json.optJSONArray("choices") == null) {
+                    return@withContext Result.failure(
+                        AiFriendlyException("接口返回格式不符合 OpenAI 标准，请检查接口地址与模型名。")
+                    )
+                }
+                val elapsedMs = ((System.nanoTime() - startNanos) / 1_000_000L).coerceAtLeast(1L)
+                Result.success("连接成功（${elapsedMs}ms · ${config.modelName.trim()}）")
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (!isTransientAiFailure(e)) {
-                throw e
-            }
-            Log.w(TAG, "Primary model hit transient error; falling back", e)
+            Result.failure(AiFriendlyException(mapExceptionToChinese(e), e))
+        } finally {
+            cancelHandle?.dispose()
         }
-        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallbackModel) }
     }
 
-    private companion object {
-        const val TAG = "AiRecipeGenerator"
-        const val PRIMARY_TIMEOUT_MS = 25_000L
-        const val FALLBACK_TIMEOUT_MS = 35_000L
-        val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
-        val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
-        val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
-            "unavailable",
-            "overloaded",
-            "high demand",
-            "resource exhausted",
-            "resource_exhausted",
-            "quota",
-            "rate limit",
-            "too many requests",
-            "deadline exceeded"
-        )
+    private suspend fun consumeSseStream(
+        reader: java.io.BufferedReader,
+        onProgress: (AiStreamProgress) -> Unit,
+        initialLine: String? = null
+    ): String {
+        val contentBuilder = StringBuilder()
+        var reasoningChars = 0
+        var lastReportedChars = 0
+        var lastStage = ""
+        var pendingLine: String? = initialLine
+
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val line = if (pendingLine != null) {
+                val first = pendingLine
+                pendingLine = null
+                first
+            } else {
+                reader.readLine()
+            } ?: break
+            val trimmed = line.trim()
+            if (trimmed.isEmpty() || trimmed.startsWith(":")) continue
+            if (!trimmed.startsWith("data:")) continue
+
+            val data = trimmed.removePrefix("data:").trim()
+            if (data == "[DONE]") break
+
+            val chunkJson = runCatching { JSONObject(data) }.getOrNull() ?: continue
+            val errorObj = chunkJson.optJSONObject("error")
+            if (errorObj != null) {
+                val msg = errorObj.optNonNullString("message")
+                throw AiFriendlyException(
+                    if (msg.isNotBlank()) "模型服务返回错误：$msg" else "模型服务返回异常，请稍后重试。"
+                )
+            }
+
+            val choice = chunkJson.optJSONArray("choices")?.optJSONObject(0) ?: continue
+            val delta = choice.optJSONObject("delta")
+            if (delta != null) {
+                val reasoning = delta.optNonNullString("reasoning_content")
+                if (reasoning.isNotEmpty()) {
+                    reasoningChars += reasoning.length
+                }
+                val token = delta.optNonNullString("content")
+                if (token.isNotEmpty()) {
+                    contentBuilder.append(token)
+                }
+            } else {
+                val msg = choice.optJSONObject("message")?.optNonNullString("content").orEmpty()
+                if (msg.isNotEmpty()) {
+                    contentBuilder.append(msg)
+                }
+            }
+
+            val stage = buildStageText(contentBuilder, reasoningChars)
+            val totalChars = contentBuilder.length + reasoningChars
+            if (stage != lastStage || totalChars - lastReportedChars >= 24) {
+                lastStage = stage
+                lastReportedChars = totalChars
+                onProgress(AiStreamProgress(stage, contentBuilder.length))
+            }
+        }
+        return contentBuilder.toString()
+    }
+
+    private suspend fun consumeFlexibleResponse(
+        reader: java.io.BufferedReader,
+        onProgress: (AiStreamProgress) -> Unit
+    ): String {
+        val rawBuffer = StringBuilder()
+        var firstNonBlankLine: String? = null
+
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val line = reader.readLine() ?: break
+            if (firstNonBlankLine == null && line.isNotBlank()) {
+                val firstTrimmed = line.trim()
+                firstNonBlankLine = firstTrimmed
+                if (firstTrimmed.startsWith("data:") || firstTrimmed.startsWith("event:")) {
+                    return consumeSseStream(reader, onProgress, initialLine = firstTrimmed)
+                }
+            }
+            rawBuffer.append(line).append('\n')
+        }
+
+        val fullBody = rawBuffer.toString().trim()
+        if (fullBody.isEmpty()) return ""
+        onProgress(AiStreamProgress("已接收完整响应，正在解析菜谱…", fullBody.length))
+        val root = runCatching { JSONObject(fullBody) }.getOrNull() ?: return fullBody
+        val errorObj = root.optJSONObject("error")
+        if (errorObj != null) {
+            val msg = errorObj.optNonNullString("message")
+            throw AiFriendlyException(
+                if (msg.isNotBlank()) "模型服务返回错误：$msg" else "模型服务返回异常，请稍后重试。"
+            )
+        }
+        return extractAssistantMessageFromJson(root).ifBlank { fullBody }
+    }
+
+    private fun extractAssistantMessageFromJson(json: JSONObject): String {
+        val choice = json.optJSONArray("choices")?.optJSONObject(0) ?: return ""
+        val messageContent = choice.optJSONObject("message")?.optNonNullString("content").orEmpty()
+        if (messageContent.isNotBlank()) return messageContent
+        return choice.optNonNullString("text")
+    }
+
+    private fun buildStageText(contentBuilder: StringBuilder, reasoningChars: Int): String {
+        val text = contentBuilder.toString()
+        return when {
+            text.contains("\"keyTips\"") -> "正在补充避坑技巧与大厨秘诀…"
+            text.contains("\"steps\"") -> "正在编写详细火候与烹饪步骤…"
+            text.contains("\"ingredients\"") -> "正在精确量化食材与调料用量…"
+            text.contains("\"title\"") -> "已构思好菜品方案，正在生成配方…"
+            text.isNotEmpty() -> "AI 正在实时生成菜谱内容…"
+            reasoningChars > 0 -> "AI 正在思考风味搭配与火候（已思考 $reasoningChars 字）…"
+            else -> "AI 厨师正在酝酿配方…"
+        }
+    }
+
+    internal companion object {
+        val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+
+        val DEFAULT_HTTP_CLIENT: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .writeTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(60, TimeUnit.SECONDS)
+                .callTimeout(90, TimeUnit.SECONDS)
+                .build()
+        }
+
+        private val SYSTEM_PROMPT = """
+            你是一位经验丰富的中餐私房主厨兼家庭厨房教练，擅长写出新手零失败、精准量化、步骤清晰的中文家庭菜谱。
+            请严格只输出一个合法的 JSON 对象，不要附加 Markdown 代码块（不要写 ```json），也不要输出任何额外解释文字。
+            JSON 字段与要求如下：
+            {
+              "title": "地道简洁的中文菜名（不超过20字）",
+              "summary": "一句话风味简介，突出香气与口感",
+              "category": "必须是以下枚举之一：HOME_COOKING, BAKING, SOUP, QUICK_MEAL, SAUCE, DESSERT, OTHER",
+              "difficulty": "必须是以下枚举之一：EASY, MEDIUM, CHEF",
+              "cookTimeMinutes": 整数，预计总用时（分钟，3~480）,
+              "servings": 整数，人份数（1~12）,
+              "ingredients": ["食材与具体用量，如：五花肉 500g", "生抽 2勺"],
+              "steps": ["清晰分步做法，不带数字序号，写明火候（小火/中火/大火）与具体分钟数（如小火焖炖 15 分钟）"],
+              "keyTips": "2~3条最关键的避坑技巧或大厨秘诀"
+            }
+            注意事项：
+            1. 全部使用简体中文，食材写清具体用量（克、勺、个、ml 等），方便份量换算和买菜清单合并。
+            2. 如果用户指定了有限厨具（如只有电煮锅、电饭煲、空气炸锅等），步骤和秘诀必须直接适配这些厨具，避免要求使用用户没有的设备。
+        """.trimIndent()
+
+        fun extractJsonObject(raw: String): String {
+            var cleaned = raw.trim()
+            if (cleaned.startsWith("```")) {
+                cleaned = cleaned
+                    .replaceFirst(Regex("^```(?:json|JSON)?\\s*"), "")
+                    .replaceFirst(Regex("\\s*```$"), "")
+                    .trim()
+            }
+
+            val startIdx = cleaned.indexOf('{')
+            if (startIdx < 0) return cleaned
+
+            var depth = 0
+            var inString = false
+            var escaped = false
+            for (i in startIdx until cleaned.length) {
+                val ch = cleaned[i]
+                if (escaped) {
+                    escaped = false
+                    continue
+                }
+                if (ch == '\\' && inString) {
+                    escaped = true
+                    continue
+                }
+                if (ch == '"') {
+                    inString = !inString
+                    continue
+                }
+                if (!inString) {
+                    if (ch == '{') depth++
+                    else if (ch == '}') {
+                        depth--
+                        if (depth == 0) {
+                            return cleaned.substring(startIdx, i + 1)
+                        }
+                    }
+                }
+            }
+            return cleaned.substring(startIdx)
+        }
+
+        fun parseStructuredRecipeJson(rawJson: String, fallbackServings: Int): RecipeDraft {
+            val json = try {
+                JSONObject(rawJson)
+            } catch (e: Exception) {
+                throw AiFriendlyException("AI 返回的数据格式不够规范，请点击重试或换个模型。", e)
+            }
+
+            val title = json.optNonNullString("title").trim().take(40)
+            if (title.isEmpty()) {
+                throw AiFriendlyException("生成的菜谱缺少菜名，请点击重新生成。")
+            }
+
+            val category = RecipeCategory.fromRaw(json.optNonNullString("category").trim())
+            val difficulty = RecipeDifficulty.fromRaw(json.optNonNullString("difficulty").trim())
+            val cookTime = json.optInt("cookTimeMinutes", 25).coerceIn(3, 480)
+            val servings = json.optInt("servings", fallbackServings).coerceIn(1, 20)
+            val summary = json.optNonNullString("summary").trim().take(300)
+            val keyTips = json.optNonNullString("keyTips").trim().take(500)
+
+            val ingredientsArray = json.optJSONArray("ingredients")
+            val ingredients = buildList {
+                if (ingredientsArray != null) {
+                    for (i in 0 until minOf(ingredientsArray.length(), 40)) {
+                        val item = ingredientsArray.optString(i, "").trim()
+                        if (item.isNotEmpty() && item != "null") add(item)
+                    }
+                }
+            }
+
+            val stepsArray = json.optJSONArray("steps")
+            val steps = buildList {
+                if (stepsArray != null) {
+                    for (i in 0 until minOf(stepsArray.length(), 30)) {
+                        val step = stepsArray.optString(i, "")
+                            .trim()
+                            .replace(Regex("^\\d{1,2}[.、)）]\\s*"), "")
+                        if (step.isNotEmpty() && step != "null") add(step)
+                    }
+                }
+            }
+
+            if (ingredients.isEmpty() || steps.isEmpty()) {
+                throw AiFriendlyException("生成的菜谱缺少食材或步骤，请点击重新生成。")
+            }
+
+            val preset = when {
+                title.contains("红烧") || title.contains("炖") || title.contains("焖") || category == RecipeCategory.SOUP ->
+                    CoverPreset.BRAISED
+                category == RecipeCategory.HOME_COOKING || category == RecipeCategory.QUICK_MEAL ->
+                    CoverPreset.TOMATO
+                else -> CoverPreset.KITCHEN
+            }
+
+            return RecipeDraft(
+                id = null,
+                title = title,
+                category = category,
+                difficulty = difficulty,
+                cookTimeMinutes = cookTime,
+                servings = servings,
+                summary = summary,
+                ingredients = ingredients,
+                steps = steps,
+                keyTips = keyTips,
+                favorite = false,
+                coverPreset = preset,
+                coverImageBase64 = null
+            )
+        }
+
+        fun mapHttpErrorToChinese(statusCode: Int, errorBody: String): String {
+            val detail = runCatching {
+                JSONObject(errorBody).optJSONObject("error")?.optNonNullString("message").orEmpty()
+            }.getOrDefault("")
+            val lower = (detail + " " + errorBody).lowercase()
+
+            return when (statusCode) {
+                400 -> when {
+                    "model" in lower -> "模型名称不被接口支持，请在配置中检查或切换模型名称。"
+                    else -> "请求参数有误（400），请检查接口地址或模型名是否正确。"
+                }
+                401 -> "API Key 无效或已过期（401），请检查是否复制完整或存在多余空格。"
+                402 -> "API 账户余额不足（402），请充值后再试或切换其他服务商。"
+                403 -> "当前 API Key 无权限访问该模型或接口（403）。"
+                404 -> "接口路径或模型不存在（404），请检查 Base URL（通常以 /v1 结尾）和模型名。"
+                429 -> "请求过于频繁或额度已用尽（429），请稍后再试或切换模型。"
+                in 500..599 -> "AI 服务商当前繁忙或维护中（$statusCode），请稍后重试。"
+                else -> "请求失败（HTTP $statusCode），请检查接口配置后重试。"
+            }
+        }
+
+        fun mapExceptionToChinese(error: Throwable): String {
+            if (error is AiFriendlyException || error is AiConfigMissingException) {
+                return error.message ?: "AI 生成失败，请重试。"
+            }
+            return when (error) {
+                is SocketTimeoutException -> "请求超时，AI 响应较慢或网络不稳定，请稍后重试。"
+                is UnknownHostException -> "无法解析接口域名，请检查手机网络或确认接口地址拼写正确。"
+                is ConnectException -> "无法连接到 AI 服务器，请检查网络或代理设置。"
+                is SSLException -> "HTTPS 安全连接建立失败，请检查接口地址或当前网络环境。"
+                is IOException -> "网络传输中断，请检查网络连接后重试。"
+                else -> "AI 菜谱生成失败，请检查网络和接口配置后重试，或使用外部 AI 导入。"
+            }
+        }
+
+        private fun JSONObject.optNonNullString(key: String): String =
+            if (isNull(key)) "" else optString(key, "")
     }
 }
