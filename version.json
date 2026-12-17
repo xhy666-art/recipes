@@ -1,7 +1,7 @@
 {
-  "versionCode": 6,
-  "versionName": "1.5",
+  "versionCode": 7,
+  "versionName": "1.5.1",
   "apkUrl": "https://github.com/xhy666-art/recipes/releases/download/latest/sifang-weiji.apk",
   "releasePageUrl": "https://github.com/xhy666-art/recipes/releases/tag/latest",
-  "changelog": "1. AI 私房菜谱生成升级为可配置 OpenAI 兼容接口（支持 DeepSeek / 通义千问 / 豆包 / 智谱 / 硅基流动 / Gemini 等国内直连模型），支持流式进度反馈与免配置外部 AI 兜底导入；\n2. 菜谱与复盘照片升级为本地高清 WebP 文件存储与异步加载，降低内存与数据库负担；\n3. 新增 ZIP 完整归档备份与恢复（支持菜谱、高清照片与本地教学短视频打包迁移），向下兼容旧版 JSON 备份；\n4. 厨房档案新增应用内「检查更新」，配合固定签名可直接下载覆盖安装。"
+  "changelog": "v1.5.1：启用 V1+V2+V3 固定三重签名兼容华为/荣耀安装器，验证应用内检查更新与免卸载直接覆盖升级。"
 }
