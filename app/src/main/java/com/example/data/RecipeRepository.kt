@@ -173,6 +173,33 @@ class RecipeRepository(
         }
     }
 
+    suspend fun updateRecipeCoverImage(
+        recipeId: String,
+        coverImagePath: String
+    ): Result<Unit> {
+        return try {
+            require(recipeId.isNotBlank()) { "菜谱编号无效" }
+            val cleanPath = coverImagePath.trim().take(260)
+            val existing = dao.getRecipeById(recipeId) ?: error("未找到对应菜谱")
+            dao.updateRecipeCoverImage(
+                id = recipeId,
+                coverImagePath = cleanPath,
+                updatedAt = System.currentTimeMillis()
+            )
+            if (existing.coverImagePath.isNotBlank() &&
+                existing.coverImagePath != cleanPath &&
+                applicationContext != null
+            ) {
+                ImageCodec.deleteManagedImage(applicationContext, existing.coverImagePath)
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     suspend fun toggleFavorite(recipeId: String, favorite: Boolean): Result<Unit> {
         return try {
             require(recipeId.isNotBlank()) { "菜谱编号无效" }

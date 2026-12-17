@@ -1,7 +1,7 @@
 {
-  "versionCode": 8,
-  "versionName": "1.5.2",
+  "versionCode": 9,
+  "versionName": "1.6",
   "apkUrl": "https://github.com/xhy666-art/recipes/releases/download/latest/sifang-weiji.apk",
   "releasePageUrl": "https://github.com/xhy666-art/recipes/releases/tag/latest",
-  "changelog": "v1.5.2：默认切换为智谱 GLM 免费大模型（glm-4.7-flash / glm-4-flash-250414），优化智谱接口速度与限流提示，配置弹窗新增官网一键免费领 Key 与魔搭免费预设。"
+  "changelog": "v1.6：新增 AI 菜品配图功能（与智谱免费 GLM 共用同一个 API Key，默认免费启用 cogview-3-flash，支持暖光家常 / 美食大片 / 手账水彩三大风格并自动压缩为本地 WebP 离线保存），支持菜谱详情页一键配图/换图、编辑器配图与 AI 生成菜谱直接配图。"
 }

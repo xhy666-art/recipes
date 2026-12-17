@@ -70,6 +70,9 @@ fun AiProviderSettingsDialog(
     var modelName by remember(initialConfig) {
         mutableStateOf(initialConfig.modelName)
     }
+    var imageModelName by remember(initialConfig) {
+        mutableStateOf(initialConfig.effectiveImageModel())
+    }
     var apiKey by remember(initialConfig) {
         mutableStateOf(initialConfig.apiKey)
     }
@@ -81,7 +84,8 @@ fun AiProviderSettingsDialog(
         presetId = selectedPreset.id,
         baseUrl = baseUrl.trim(),
         apiKey = apiKey.trim(),
-        modelName = modelName.trim()
+        modelName = modelName.trim(),
+        imageModelName = imageModelName.trim()
     )
 
     AlertDialog(
@@ -107,7 +111,7 @@ fun AiProviderSettingsDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
-                    text = "选择服务商预设，或填写任意兼容 OpenAI /chat/completions 的接口：",
+                    text = "选择服务商预设，或填写任意兼容 OpenAI 接口的服务（同一密钥可同时生成菜谱与配图）：",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -123,6 +127,7 @@ fun AiProviderSettingsDialog(
                                 selectedPreset = preset
                                 baseUrl = preset.defaultBaseUrl
                                 modelName = preset.defaultModel
+                                imageModelName = preset.defaultImageModel
                                 testResult = null
                             },
                             label = {
@@ -265,6 +270,60 @@ fun AiProviderSettingsDialog(
                                 label = {
                                     Text(
                                         text = if (modelName.trim() == suggested) "✓ $suggested" else suggested,
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                }
+                            )
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = imageModelName,
+                    onValueChange = { imageModelName = it },
+                    label = { Text("菜品配图模型 (Image Model，可选)") },
+                    placeholder = {
+                        Text(selectedPreset.defaultImageModel.ifEmpty { "暂未内置，推荐智谱 cogview-3-flash" })
+                    },
+                    supportingText = {
+                        val activeImgModel = draftConfig.effectiveImageModel()
+                        val imagesEndpoint = draftConfig.normalizedImagesUrl()
+                        Text(
+                            text = if (activeImgModel.isNotEmpty() && imagesEndpoint.isNotEmpty()) {
+                                "配图接口：$imagesEndpoint（模型：$activeImgModel）"
+                            } else {
+                                "该服务商暂未配置生图模型；切换「智谱 GLM」可免费使用 cogview-3-flash 配图"
+                            },
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    },
+                    singleLine = true,
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ai_settings_image_model_input")
+                )
+
+                if (selectedPreset.suggestedImageModels.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        selectedPreset.suggestedImageModels.forEach { suggestedImg ->
+                            AssistChip(
+                                onClick = { imageModelName = suggestedImg },
+                                label = {
+                                    val labelText = if (suggestedImg == "cogview-3-flash" || suggestedImg == "Kwai-Kolors/Kolors") {
+                                        "$suggestedImg（免费）"
+                                    } else {
+                                        suggestedImg
+                                    }
+                                    Text(
+                                        text = if (draftConfig.effectiveImageModel() == suggestedImg) {
+                                            "✓ $labelText"
+                                        } else {
+                                            labelText
+                                        },
                                         style = MaterialTheme.typography.labelSmall
                                     )
                                 }

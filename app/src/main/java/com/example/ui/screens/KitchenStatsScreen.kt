@@ -268,16 +268,20 @@ fun KitchenStatsScreen(
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "AI 菜谱接口设置",
+                                text = "AI 菜谱与配图接口设置",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
                                 text = if (aiConfig.isConfigured) {
-                                    "已启用：${aiConfig.preset().shortLabel} · ${aiConfig.modelName}（密钥 ${aiConfig.maskedApiKey()}）"
+                                    val imgSuffix = aiConfig.effectiveImageModel()
+                                        .takeIf { it.isNotEmpty() }
+                                        ?.let { " + 配图 $it" }
+                                        .orEmpty()
+                                    "已启用：${aiConfig.preset().shortLabel} · ${aiConfig.modelName}$imgSuffix（密钥 ${aiConfig.maskedApiKey()}）"
                                 } else {
-                                    "尚未配置密钥，推荐智谱 GLM（Flash 免费·国内直连），点击可一键领 Key"
+                                    "尚未配置密钥，推荐智谱 GLM（Flash 免费菜谱 + cogview-3-flash 免费配图）"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant

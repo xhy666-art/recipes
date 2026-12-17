@@ -136,6 +136,7 @@ fun AppRoot() {
     val ownedAppliances by viewModel.ownedAppliances.collectAsStateWithLifecycle()
     val pendingImportedDraft by viewModel.pendingImportedDraft.collectAsStateWithLifecycle()
     val aiGenState by viewModel.aiGenState.collectAsStateWithLifecycle()
+    val aiImageGenState by viewModel.aiImageGenState.collectAsStateWithLifecycle()
     val aiProviderConfig by viewModel.aiProviderConfig.collectAsStateWithLifecycle()
     val appUpdateState by viewModel.appUpdateState.collectAsStateWithLifecycle()
 
@@ -387,6 +388,8 @@ fun AppRoot() {
                 recipe = recipe,
                 recipeLogs = recipeLogs,
                 ownedAppliances = ownedAppliances,
+                aiConfig = aiProviderConfig,
+                aiImageGenState = aiImageGenState,
                 isBusy = isBusy,
                 onBack = { navController.popBackStack() },
                 onEdit = { navController.navigate("recipe_editor?recipeId=$recipeId") },
@@ -401,6 +404,17 @@ fun AppRoot() {
                 onBindLocalVideo = { uri -> viewModel.bindLocalVideoToRecipe(recipeId, uri) },
                 onUpdateVideoUrl = { url -> viewModel.updateRecipeVideoUrl(recipeId, url) },
                 onClearLocalVideo = { viewModel.clearLocalVideoFromRecipe(recipeId) },
+                onGenerateAndSaveCover = { style, customHint, onSaved ->
+                    if (recipe != null) {
+                        viewModel.generateAndSaveCoverForRecipe(recipe, style, customHint, onSaved)
+                    }
+                },
+                onPickCoverFromGallery = { uri ->
+                    viewModel.updateRecipeCoverFromGallery(recipeId, uri)
+                },
+                onCancelDishImageGeneration = viewModel::cancelDishImageGeneration,
+                onSaveAiConfig = viewModel::updateAiProviderConfig,
+                onTestAiConnection = viewModel::testAiProviderConnection,
                 onAddToShoppingList = { servings ->
                     if (recipe != null) {
                         viewModel.addSingleRecipeToShoppingList(recipe, servings)
@@ -460,11 +474,14 @@ fun AppRoot() {
         composable(ROUTE_AI_GENERATOR) {
             AiRecipeGeneratorScreen(
                 genState = aiGenState,
+                aiImageGenState = aiImageGenState,
                 aiConfig = aiProviderConfig,
                 ownedAppliances = ownedAppliances,
                 isBusy = isBusy,
                 onBack = { navController.popBackStack() },
                 onGenerate = viewModel::generateRecipeWithAi,
+                onGenerateDishCover = viewModel::generateDishCoverForDraft,
+                onCancelDishImageGeneration = viewModel::cancelDishImageGeneration,
                 onReset = viewModel::resetAiGenerator,
                 onSaveAiConfig = viewModel::updateAiProviderConfig,
                 onTestAiConnection = viewModel::testAiProviderConnection,
@@ -529,6 +546,8 @@ fun AppRoot() {
             RecipeEditorScreen(
                 existingRecipe = existingRecipe,
                 initialDraft = if (existingRecipe == null) pendingImportedDraft else null,
+                aiConfig = aiProviderConfig,
+                aiImageGenState = aiImageGenState,
                 isBusy = isBusy,
                 onBack = {
                     viewModel.clearPendingImportedDraft()
@@ -540,6 +559,10 @@ fun AppRoot() {
                         navController.popBackStack()
                     }
                 },
+                onGenerateDishCover = viewModel::generateDishCoverForDraft,
+                onCancelDishImageGeneration = viewModel::cancelDishImageGeneration,
+                onSaveAiConfig = viewModel::updateAiProviderConfig,
+                onTestAiConnection = viewModel::testAiProviderConnection,
                 onOpenImportScreen = if (existingRecipe == null) {
                     { navController.navigate(ROUTE_RECIPE_IMPORT) }
                 } else {

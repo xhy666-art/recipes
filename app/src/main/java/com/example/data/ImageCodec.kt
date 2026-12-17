@@ -94,6 +94,44 @@ object ImageCodec {
             }
         }
 
+    suspend fun saveImageBytesAsWebp(context: Context, imageBytes: ByteArray): String? =
+        withContext(Dispatchers.IO) {
+            if (imageBytes.isEmpty()) return@withContext null
+            var decoded: Bitmap? = null
+            var scaled: Bitmap? = null
+            try {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size, bounds)
+                val rawWidth = bounds.outWidth
+                val rawHeight = bounds.outHeight
+                if (rawWidth <= 0 || rawHeight <= 0) return@withContext null
+
+                var sampleSize = 1
+                while (max(rawWidth / sampleSize, rawHeight / sampleSize) > MAX_DIMENSION * 2) {
+                    sampleSize *= 2
+                }
+                val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+                decoded = BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size, decodeOpts)
+                    ?: return@withContext null
+
+                val longest = max(decoded.width, decoded.height).coerceAtLeast(1)
+                val scale = MAX_DIMENSION.toFloat() / longest.toFloat()
+                scaled = if (scale < 1f) {
+                    val targetW = max(1, (decoded.width * scale).roundToInt())
+                    val targetH = max(1, (decoded.height * scale).roundToInt())
+                    Bitmap.createScaledBitmap(decoded, targetW, targetH, true)
+                } else {
+                    decoded
+                }
+                saveBitmapAsWebp(context, scaled)
+            } catch (_: Exception) {
+                null
+            } finally {
+                if (scaled != null && scaled !== decoded && !scaled.isRecycled) scaled.recycle()
+                if (decoded != null && !decoded.isRecycled) decoded.recycle()
+            }
+        }
+
     suspend fun copyStreamToManagedImage(
         context: Context,
         input: InputStream,

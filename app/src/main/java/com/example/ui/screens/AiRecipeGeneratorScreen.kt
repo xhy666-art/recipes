@@ -5,6 +5,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -25,6 +26,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Link
@@ -67,6 +69,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -76,13 +79,18 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.ai.AiProviderConfig
 import com.example.ai.AiRecipeRequest
+import com.example.ai.DishImageRequest
+import com.example.data.ImageCodec
 import com.example.data.KitchenAppliance
 import com.example.data.RecipeDraft
 import com.example.data.RecipeVideoHelper
 import com.example.ui.components.AiProviderSettingsDialog
 import com.example.ui.components.BindVideoLinkDialog
 import com.example.ui.components.CategoryPill
+import com.example.ui.components.DishImageGenerateDialog
+import com.example.ui.components.RecipeCoverImage
 import com.example.ui.components.TutorialSearchLinksRow
+import com.example.viewmodel.AiImageGenState
 import com.example.viewmodel.AiRecipeGenState
 import kotlinx.coroutines.launch
 
@@ -107,11 +115,14 @@ private val TASTE_STYLES = listOf(
 @Composable
 fun AiRecipeGeneratorScreen(
     genState: AiRecipeGenState,
+    aiImageGenState: AiImageGenState,
     aiConfig: AiProviderConfig,
     ownedAppliances: Set<KitchenAppliance>,
     isBusy: Boolean,
     onBack: () -> Unit,
     onGenerate: (AiRecipeRequest) -> Unit,
+    onGenerateDishCover: (DishImageRequest, (String) -> Unit) -> Unit,
+    onCancelDishImageGeneration: () -> Unit,
     onReset: () -> Unit,
     onSaveAiConfig: (AiProviderConfig) -> Unit,
     onTestAiConnection: (AiProviderConfig, (Result<String>) -> Unit) -> Unit,
@@ -129,11 +140,13 @@ fun AiRecipeGeneratorScreen(
     var adaptToGear by rememberSaveable { mutableStateOf(true) }
     var showSettingsDialog by remember { mutableStateOf(false) }
 
-    // Optional video attachment before saving generated recipe
+    // Optional video & AI dish cover image attachment before saving generated recipe
     var attachedVideoUrl by remember(genState) { mutableStateOf("") }
     var attachedLocalVideoPath by remember(genState) { mutableStateOf("") }
+    var attachedCoverImagePath by remember(genState) { mutableStateOf("") }
     var isCopyingVideo by remember { mutableStateOf(false) }
     var showBindLinkDialog by remember { mutableStateOf(false) }
+    var showDishImageDialog by remember { mutableStateOf(false) }
 
     val videoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -171,6 +184,9 @@ fun AiRecipeGeneratorScreen(
                         onClick = {
                             if (attachedLocalVideoPath.isNotBlank()) {
                                 RecipeVideoHelper.deleteManagedLocalVideo(attachedLocalVideoPath)
+                            }
+                            if (attachedCoverImagePath.isNotBlank()) {
+                                ImageCodec.deleteManagedImage(context, attachedCoverImagePath)
                             }
                             onReset()
                             onBack()
@@ -391,9 +407,13 @@ fun AiRecipeGeneratorScreen(
                                         )
                                         Text(
                                             text = if (aiConfig.isConfigured) {
-                                                "密钥 ${aiConfig.maskedApiKey()}（仅保存在本机）"
+                                                val imgPart = aiConfig.effectiveImageModel()
+                                                    .takeIf { it.isNotEmpty() }
+                                                    ?.let { " · 配图 $it" }
+                                                    ?: "（仅保存在本机）"
+                                                "密钥 ${aiConfig.maskedApiKey()}$imgPart"
                                             } else {
-                                                "推荐智谱 GLM（Flash 免费·国内直连），点击一键前往官网免费领 Key"
+                                                "推荐智谱 GLM（Flash 免费·支持菜谱与配图），点击一键领 Key"
                                             },
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -411,6 +431,10 @@ fun AiRecipeGeneratorScreen(
 
                         Button(
                             onClick = {
+                                if (attachedCoverImagePath.isNotBlank()) {
+                                    ImageCodec.deleteManagedImage(context, attachedCoverImagePath)
+                                    attachedCoverImagePath = ""
+                                }
                                 onGenerate(
                                     AiRecipeRequest(
                                         dishOrIngredients = dishPrompt,
@@ -605,10 +629,11 @@ fun AiRecipeGeneratorScreen(
                 }
             }
 
-            // Generated Recipe Preview + Tutorial Video Linkage + Direct Video Attachment
+            // Generated Recipe Preview + Dish Illustration + Tutorial Video Linkage
             if (genState is AiRecipeGenState.Success) {
                 val baseDraft = genState.draft
                 val finalDraft = baseDraft.copy(
+                    coverImagePath = attachedCoverImagePath,
                     videoUrl = attachedVideoUrl,
                     localVideoPath = attachedLocalVideoPath
                 )
@@ -643,6 +668,77 @@ fun AiRecipeGeneratorScreen(
                                     style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.secondary,
                                     fontWeight = FontWeight.Bold
+                                )
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(180.dp)
+                                    .clip(MaterialTheme.shapes.medium)
+                            ) {
+                                RecipeCoverImage(
+                                    coverImagePath = finalDraft.coverImagePath,
+                                    coverImageBase64 = finalDraft.coverImageBase64,
+                                    coverPreset = finalDraft.coverPreset,
+                                    category = finalDraft.category,
+                                    contentDescription = finalDraft.title,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                if (attachedCoverImagePath.isNotBlank()) {
+                                    Surface(
+                                        onClick = {
+                                            ImageCodec.deleteManagedImage(context, attachedCoverImagePath)
+                                            attachedCoverImagePath = ""
+                                        },
+                                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                                        shape = RoundedCornerShape(50),
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(8.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Text(
+                                                text = "移除配图",
+                                                style = MaterialTheme.typography.labelSmall
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            FilledTonalButton(
+                                onClick = {
+                                    onCancelDishImageGeneration()
+                                    showDishImageDialog = true
+                                },
+                                enabled = !isBusy,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("ai_gen_dish_image_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    if (attachedCoverImagePath.isNotBlank()) {
+                                        "换一张 AI 菜品配图"
+                                    } else {
+                                        "为这道菜生成 AI 成品配图"
+                                    }
                                 )
                             }
 
@@ -864,6 +960,38 @@ fun AiRecipeGeneratorScreen(
                 showBindLinkDialog = false
                 attachedVideoUrl = url
             }
+        )
+    }
+
+    if (showDishImageDialog && genState is AiRecipeGenState.Success) {
+        val previewDraft = genState.draft
+        DishImageGenerateDialog(
+            dishTitle = previewDraft.title,
+            aiConfig = aiConfig,
+            imageGenState = aiImageGenState,
+            hasExistingCover = attachedCoverImagePath.isNotBlank(),
+            onDismiss = {
+                onCancelDishImageGeneration()
+                showDishImageDialog = false
+            },
+            onGenerate = { style, customHint ->
+                val request = DishImageRequest(
+                    title = previewDraft.title,
+                    summary = previewDraft.summary,
+                    category = previewDraft.category,
+                    ingredients = previewDraft.ingredients,
+                    style = style,
+                    customHint = customHint
+                )
+                onGenerateDishCover(request) { savedPath ->
+                    if (attachedCoverImagePath.isNotBlank() && attachedCoverImagePath != savedPath) {
+                        ImageCodec.deleteManagedImage(context, attachedCoverImagePath)
+                    }
+                    attachedCoverImagePath = savedPath
+                    showDishImageDialog = false
+                }
+            },
+            onOpenAiSettings = { showSettingsDialog = true }
         )
     }
 

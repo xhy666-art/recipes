@@ -32,6 +32,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddShoppingCart
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckBox
 import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -80,21 +81,28 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.ai.AiProviderConfig
+import com.example.ai.DishImageStyle
 import com.example.data.CookingLog
 import com.example.data.KitchenAppliance
 import com.example.data.KitchenToolsEngine
 import com.example.data.Recipe
 import com.example.data.RecipeBackupCodec
 import com.example.data.VirtualKitchenEngine
+import com.example.ui.components.AiProviderSettingsDialog
 import com.example.ui.components.CategoryPill
+import com.example.ui.components.DishImageGenerateDialog
 import com.example.ui.components.RecipeCoverImage
 import com.example.ui.components.RecipeVideoHubCard
+import com.example.viewmodel.AiImageGenState
 
 @Composable
 fun RecipeDetailScreen(
     recipe: Recipe?,
     recipeLogs: List<CookingLog>,
     ownedAppliances: Set<KitchenAppliance>,
+    aiConfig: AiProviderConfig,
+    aiImageGenState: AiImageGenState,
     isBusy: Boolean,
     onBack: () -> Unit,
     onEdit: () -> Unit,
@@ -105,6 +113,11 @@ fun RecipeDetailScreen(
     onBindLocalVideo: (Uri) -> Unit,
     onUpdateVideoUrl: (String) -> Unit,
     onClearLocalVideo: () -> Unit,
+    onGenerateAndSaveCover: (DishImageStyle, String, () -> Unit) -> Unit,
+    onPickCoverFromGallery: (Uri) -> Unit,
+    onCancelDishImageGeneration: () -> Unit,
+    onSaveAiConfig: (AiProviderConfig) -> Unit,
+    onTestAiConnection: (AiProviderConfig, (Result<String>) -> Unit) -> Unit,
     onAddToShoppingList: (Int) -> Unit,
     onAddReview: () -> Unit,
     onPromoteTip: (CookingLog) -> Unit,
@@ -134,6 +147,8 @@ fun RecipeDetailScreen(
 
     val context = LocalContext.current
     var showDeleteDialog by remember { mutableStateOf(false) }
+    var showDishImageDialog by remember { mutableStateOf(false) }
+    var showAiSettingsDialog by remember { mutableStateOf(false) }
     var checkedIngredients by remember(recipe.id) { mutableStateOf(setOf<Int>()) }
     var checkedSteps by remember(recipe.id) { mutableStateOf(setOf<Int>()) }
     val baseServings = recipe.servings.toInt().coerceAtLeast(1)
@@ -141,6 +156,15 @@ fun RecipeDetailScreen(
     val servingsMultiplier = targetServings.toDouble() / baseServings.toDouble()
     val equipmentFit = remember(recipe, ownedAppliances) {
         VirtualKitchenEngine.analyzeEquipmentFit(recipe, ownedAppliances)
+    }
+
+    // Zero-permission Android Photo Picker for cover photo replacement (Google Play compliant)
+    val coverPhotoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            onPickCoverFromGallery(uri)
+        }
     }
 
     // Zero-permission Android Photo Picker for local short videos (Google Play compliant)
@@ -353,19 +377,55 @@ fun RecipeDetailScreen(
                         }
                     }
 
+                    val hasCustomCover = recipe.coverImagePath.isNotBlank() || !recipe.coverImageBase64.isNullOrBlank()
                     Column(
                         modifier = Modifier
+                            .fillMaxWidth()
                             .align(Alignment.BottomStart)
                             .padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            CategoryPill(text = recipe.categoryEnum().label)
-                            CategoryPill(
-                                text = recipe.difficultyEnum().label,
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary
-                            )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                CategoryPill(text = recipe.categoryEnum().label)
+                                CategoryPill(
+                                    text = recipe.difficultyEnum().label,
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary
+                                )
+                            }
+                            Surface(
+                                onClick = {
+                                    onCancelDishImageGeneration()
+                                    showDishImageDialog = true
+                                },
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
+                                shape = RoundedCornerShape(50),
+                                modifier = Modifier.testTag("detail_ai_cover_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = if (hasCustomCover) "换配图" else "AI 配图",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
                         }
                         Text(
                             text = recipe.title,
@@ -892,6 +952,43 @@ fun RecipeDetailScreen(
                 TextButton(onClick = { showDeleteDialog = false }) {
                     Text(stringResource(R.string.action_cancel))
                 }
+            }
+        )
+    }
+
+    if (showDishImageDialog) {
+        val hasExistingCover = recipe.coverImagePath.isNotBlank() || !recipe.coverImageBase64.isNullOrBlank()
+        DishImageGenerateDialog(
+            dishTitle = recipe.title,
+            aiConfig = aiConfig,
+            imageGenState = aiImageGenState,
+            hasExistingCover = hasExistingCover,
+            onDismiss = {
+                onCancelDishImageGeneration()
+                showDishImageDialog = false
+            },
+            onGenerate = { style, customHint ->
+                onGenerateAndSaveCover(style, customHint) {
+                    showDishImageDialog = false
+                }
+            },
+            onOpenAiSettings = { showAiSettingsDialog = true },
+            onPickFromGallery = {
+                coverPhotoPickerLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
+            }
+        )
+    }
+
+    if (showAiSettingsDialog) {
+        AiProviderSettingsDialog(
+            initialConfig = aiConfig,
+            onDismiss = { showAiSettingsDialog = false },
+            onTestConnection = onTestAiConnection,
+            onSave = { newConfig ->
+                onSaveAiConfig(newConfig)
+                showAiSettingsDialog = false
             }
         )
     }

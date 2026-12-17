@@ -199,6 +199,16 @@ interface RecipeDao {
         updatedAt: Long
     )
 
+    @Query(
+        "UPDATE recipes SET coverImagePath = :coverImagePath, coverImageBase64 = NULL, " +
+            "updatedAtMillis = :updatedAt WHERE id = :id"
+    )
+    suspend fun updateRecipeCoverImage(
+        id: String,
+        coverImagePath: String,
+        updatedAt: Long
+    )
+
     @Query("UPDATE cooking_logs SET recipeTitle = :recipeTitle, updatedAtMillis = :updatedAt WHERE recipeId = :recipeId")
     suspend fun updateLogRecipeTitle(recipeId: String, recipeTitle: String, updatedAt: Long)
 

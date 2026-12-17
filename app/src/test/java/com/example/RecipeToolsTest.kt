@@ -1,8 +1,11 @@
 package com.example
 
+import com.example.ai.AiDishImageGenerator
 import com.example.ai.AiProviderConfig
 import com.example.ai.AiProviderPreset
 import com.example.ai.AiRecipeGenerator
+import com.example.ai.DishImageRequest
+import com.example.ai.DishImageStyle
 import com.example.data.AppUpdateChecker
 import com.example.data.CookingIngredientDensity
 import com.example.data.KitchenAppliance
@@ -314,5 +317,61 @@ class RecipeToolsTest {
                 modelName = "glm-4.7-flash"
             )
         )
+    }
+
+    @Test
+    fun dishImageEndpointModelsAndPromptAreBuiltCorrectly() {
+        assertEquals(
+            "https://open.bigmodel.cn/api/paas/v4/images/generations",
+            AiProviderConfig().normalizedImagesUrl()
+        )
+        assertEquals(
+            "https://api.siliconflow.cn/v1/images/generations",
+            AiProviderConfig(baseUrl = "https://api.siliconflow.cn/v1").normalizedImagesUrl()
+        )
+        assertEquals(
+            "https://api.openai.com/v1/images/generations",
+            AiProviderConfig(baseUrl = "https://api.openai.com").normalizedImagesUrl()
+        )
+        assertEquals(
+            "https://proxy.example.com/v1/images/generations",
+            AiProviderConfig(baseUrl = "https://proxy.example.com/v1/chat/completions").normalizedImagesUrl()
+        )
+        assertEquals(
+            "https://proxy.example.com/custom/images/generations",
+            AiProviderConfig(baseUrl = "https://proxy.example.com/custom/images/generations").normalizedImagesUrl()
+        )
+
+        val zhipuDefault = AiProviderConfig()
+        assertEquals("cogview-3-flash", zhipuDefault.effectiveImageModel())
+        assertTrue(zhipuDefault.isImageGenerationSupported)
+
+        val siliconDefault = AiProviderConfig(presetId = AiProviderPreset.SILICONFLOW.id)
+        assertEquals("Kwai-Kolors/Kolors", siliconDefault.effectiveImageModel())
+        assertTrue(siliconDefault.isImageGenerationSupported)
+
+        val deepseek = AiProviderConfig(presetId = AiProviderPreset.DEEPSEEK.id)
+        assertEquals("", deepseek.effectiveImageModel())
+        assertFalse(deepseek.isImageGenerationSupported)
+
+        val zhipuOverride = AiProviderConfig(imageModelName = "cogview-4")
+        assertEquals("cogview-4", zhipuOverride.effectiveImageModel())
+
+        val prompt = AiDishImageGenerator.buildDishImagePrompt(
+            DishImageRequest(
+                title = "宫保鸡丁",
+                summary = "麻辣鲜香嫩滑",
+                category = RecipeCategory.HOME_COOKING,
+                ingredients = listOf("鸡胸肉 250g", "花生米 50g"),
+                style = DishImageStyle.EDITORIAL,
+                customHint = "白瓷圆盘盛装"
+            )
+        )
+        assertTrue(prompt.contains("宫保鸡丁"))
+        assertTrue(prompt.contains("家常小炒"))
+        assertTrue(prompt.contains("鸡胸肉 250g"))
+        assertTrue(prompt.contains("白瓷圆盘盛装"))
+        assertTrue(prompt.contains("商业静物摄影"))
+        assertTrue(prompt.contains("无任何文字和水印"))
     }
 }

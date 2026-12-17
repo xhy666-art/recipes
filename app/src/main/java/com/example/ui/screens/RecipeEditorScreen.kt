@@ -26,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -35,6 +36,7 @@ import androidx.compose.material.icons.rounded.VideoFile
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -64,6 +66,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.ai.AiProviderConfig
+import com.example.ai.DishImageRequest
 import com.example.data.CoverPreset
 import com.example.data.ImageCodec
 import com.example.data.Recipe
@@ -71,7 +75,10 @@ import com.example.data.RecipeCategory
 import com.example.data.RecipeDifficulty
 import com.example.data.RecipeDraft
 import com.example.data.RecipeVideoHelper
+import com.example.ui.components.AiProviderSettingsDialog
+import com.example.ui.components.DishImageGenerateDialog
 import com.example.ui.components.RecipeCoverImage
+import com.example.viewmodel.AiImageGenState
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -79,9 +86,15 @@ import kotlinx.coroutines.launch
 fun RecipeEditorScreen(
     existingRecipe: Recipe?,
     initialDraft: RecipeDraft? = null,
+    aiConfig: AiProviderConfig,
+    aiImageGenState: AiImageGenState,
     isBusy: Boolean,
     onBack: () -> Unit,
     onSave: (RecipeDraft) -> Unit,
+    onGenerateDishCover: (DishImageRequest, (String) -> Unit) -> Unit,
+    onCancelDishImageGeneration: () -> Unit,
+    onSaveAiConfig: (AiProviderConfig) -> Unit,
+    onTestAiConnection: (AiProviderConfig, (Result<String>) -> Unit) -> Unit,
     onOpenImportScreen: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
@@ -140,6 +153,8 @@ fun RecipeEditorScreen(
     var isCopyingVideo by remember { mutableStateOf(false) }
     var videoStatusMessage by remember { mutableStateOf<String?>(null) }
     var titleError by remember { mutableStateOf<String?>(null) }
+    var showDishImageDialog by remember { mutableStateOf(false) }
+    var showAiSettingsDialog by remember { mutableStateOf(false) }
 
     val ingredients = remember(seedKey) {
         mutableStateListOf<String>().apply {
@@ -211,6 +226,7 @@ fun RecipeEditorScreen(
                 navigationIcon = {
                     IconButton(
                         onClick = {
+                            onCancelDishImageGeneration()
                             if (coverImagePath.isNotBlank() && coverImagePath != existingRecipe?.coverImagePath) {
                                 ImageCodec.deleteManagedImage(context, coverImagePath)
                             }
@@ -274,12 +290,75 @@ fun RecipeEditorScreen(
                             contentDescription = "菜谱封面预览",
                             modifier = Modifier.fillMaxSize()
                         )
+                        if (coverImagePath.isNotBlank() || !coverImageBase64.isNullOrBlank()) {
+                            Surface(
+                                onClick = {
+                                    if (coverImagePath.isNotBlank() && coverImagePath != existingRecipe?.coverImagePath) {
+                                        ImageCodec.deleteManagedImage(context, coverImagePath)
+                                    }
+                                    coverImagePath = ""
+                                    coverImageBase64 = null
+                                },
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                                shape = RoundedCornerShape(50),
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(10.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.editor_clear_photo),
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
+                        FilledTonalButton(
+                            onClick = {
+                                if (title.isBlank()) {
+                                    titleError = "请先填写菜谱名称，再为菜品生成配图"
+                                } else {
+                                    onCancelDishImageGeneration()
+                                    showDishImageDialog = true
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("ai_generate_cover_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (coverImagePath.isNotBlank() || !coverImageBase64.isNullOrBlank()) {
+                                    "AI 重绘配图"
+                                } else {
+                                    "AI 生成配图"
+                                },
+                                maxLines = 1
+                            )
+                        }
+
                         OutlinedButton(
                             onClick = {
                                 photoPickerLauncher.launch(
@@ -287,6 +366,7 @@ fun RecipeEditorScreen(
                                 )
                             },
                             shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("pick_recipe_photo_button")
@@ -297,28 +377,10 @@ fun RecipeEditorScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(stringResource(R.string.editor_pick_photo))
-                        }
-
-                        if (coverImagePath.isNotBlank() || !coverImageBase64.isNullOrBlank()) {
-                            OutlinedButton(
-                                onClick = {
-                                    if (coverImagePath.isNotBlank() && coverImagePath != existingRecipe?.coverImagePath) {
-                                        ImageCodec.deleteManagedImage(context, coverImagePath)
-                                    }
-                                    coverImagePath = ""
-                                    coverImageBase64 = null
-                                },
-                                shape = RoundedCornerShape(12.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(stringResource(R.string.editor_clear_photo))
-                            }
+                            Text(
+                                text = "相册选成品图",
+                                maxLines = 1
+                            )
                         }
                     }
 
@@ -805,5 +867,53 @@ fun RecipeEditorScreen(
                 }
             }
         }
+    }
+
+    if (showDishImageDialog) {
+        val hasExistingCover = coverImagePath.isNotBlank() || !coverImageBase64.isNullOrBlank()
+        DishImageGenerateDialog(
+            dishTitle = title,
+            aiConfig = aiConfig,
+            imageGenState = aiImageGenState,
+            hasExistingCover = hasExistingCover,
+            onDismiss = {
+                onCancelDishImageGeneration()
+                showDishImageDialog = false
+            },
+            onGenerate = { style, customHint ->
+                val request = DishImageRequest(
+                    title = title.trim(),
+                    summary = summary.trim(),
+                    category = category,
+                    ingredients = ingredients.map { it.trim() }.filter { it.isNotEmpty() },
+                    style = style,
+                    customHint = customHint
+                )
+                onGenerateDishCover(request) { savedPath ->
+                    if (coverImagePath.isNotBlank() &&
+                        coverImagePath != existingRecipe?.coverImagePath &&
+                        coverImagePath != savedPath
+                    ) {
+                        ImageCodec.deleteManagedImage(context, coverImagePath)
+                    }
+                    coverImagePath = savedPath
+                    coverImageBase64 = null
+                    showDishImageDialog = false
+                }
+            },
+            onOpenAiSettings = { showAiSettingsDialog = true }
+        )
+    }
+
+    if (showAiSettingsDialog) {
+        AiProviderSettingsDialog(
+            initialConfig = aiConfig,
+            onDismiss = { showAiSettingsDialog = false },
+            onTestConnection = onTestAiConnection,
+            onSave = { newConfig ->
+                onSaveAiConfig(newConfig)
+                showAiSettingsDialog = false
+            }
+        )
     }
 }

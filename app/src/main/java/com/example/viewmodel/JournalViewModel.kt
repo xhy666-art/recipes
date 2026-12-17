@@ -7,14 +7,19 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
 import com.example.ai.AiConfigMissingException
+import com.example.ai.AiDishImageGenerator
+import com.example.ai.AiImageModelUnsupportedException
 import com.example.ai.AiProviderConfig
 import com.example.ai.AiProviderPrefs
 import com.example.ai.AiRecipeGenerator
 import com.example.ai.AiRecipeRequest
+import com.example.ai.DishImageRequest
+import com.example.ai.DishImageStyle
 import com.example.data.AppUpdateChecker
 import com.example.data.AppUpdateState
 import com.example.data.CookingLog
 import com.example.data.CookingLogDraft
+import com.example.data.ImageCodec
 import com.example.data.KitchenAppliance
 import com.example.data.KitchenEquipmentPrefs
 import com.example.data.Recipe
@@ -57,6 +62,15 @@ sealed interface AiRecipeGenState {
         val message: String,
         val isConfigMissing: Boolean = false
     ) : AiRecipeGenState
+}
+
+sealed interface AiImageGenState {
+    data object Idle : AiImageGenState
+    data class Generating(val dishTitle: String) : AiImageGenState
+    data class Error(
+        val message: String,
+        val isConfigError: Boolean = false
+    ) : AiImageGenState
 }
 
 enum class RecipeSortMode(val label: String) {
@@ -142,16 +156,21 @@ class JournalViewModel(
     val pendingImportedDraft: StateFlow<RecipeDraft?> = _pendingImportedDraft.asStateFlow()
 
     private val aiRecipeGenerator by lazy { AiRecipeGenerator() }
+    private val aiDishImageGenerator by lazy { AiDishImageGenerator() }
     private val _aiProviderConfig = MutableStateFlow(AiProviderPrefs.load(applicationContext))
     val aiProviderConfig: StateFlow<AiProviderConfig> = _aiProviderConfig.asStateFlow()
 
     private val _aiGenState = MutableStateFlow<AiRecipeGenState>(AiRecipeGenState.Idle)
     val aiGenState: StateFlow<AiRecipeGenState> = _aiGenState.asStateFlow()
 
+    private val _aiImageGenState = MutableStateFlow<AiImageGenState>(AiImageGenState.Idle)
+    val aiImageGenState: StateFlow<AiImageGenState> = _aiImageGenState.asStateFlow()
+
     private val _appUpdateState = MutableStateFlow<AppUpdateState>(AppUpdateState.Idle)
     val appUpdateState: StateFlow<AppUpdateState> = _appUpdateState.asStateFlow()
 
     private var aiGenJob: Job? = null
+    private var aiImageGenJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -162,6 +181,9 @@ class JournalViewModel(
     fun updateAiProviderConfig(config: AiProviderConfig) {
         AiProviderPrefs.save(applicationContext, config)
         _aiProviderConfig.value = AiProviderPrefs.load(applicationContext)
+        if (_aiImageGenState.value is AiImageGenState.Error) {
+            _aiImageGenState.value = AiImageGenState.Idle
+        }
         _snackbarMessages.tryEmit("已保存 AI 接口配置（${_aiProviderConfig.value.preset().shortLabel}）")
     }
 
@@ -216,6 +238,111 @@ class JournalViewModel(
     fun resetAiGenerator() {
         aiGenJob?.cancel()
         _aiGenState.value = AiRecipeGenState.Idle
+        cancelDishImageGeneration()
+    }
+
+    fun generateDishCoverForDraft(
+        request: DishImageRequest,
+        onGenerated: (String) -> Unit
+    ) {
+        launchDishImageGeneration(request) { path ->
+            _aiImageGenState.value = AiImageGenState.Idle
+            _snackbarMessages.tryEmit("已生成《${request.title.trim()}》菜品配图")
+            onGenerated(path)
+        }
+    }
+
+    fun generateAndSaveCoverForRecipe(
+        recipe: Recipe,
+        style: DishImageStyle,
+        customHint: String = "",
+        onSaved: () -> Unit
+    ) {
+        val request = DishImageRequest(
+            title = recipe.title,
+            summary = recipe.summary,
+            category = recipe.categoryEnum(),
+            ingredients = recipe.ingredients,
+            style = style,
+            customHint = customHint
+        )
+        launchDishImageGeneration(request) { path ->
+            repository.updateRecipeCoverImage(recipe.id, path)
+                .onSuccess {
+                    _aiImageGenState.value = AiImageGenState.Idle
+                    _snackbarMessages.tryEmit("已为《${recipe.title}》更新菜品配图")
+                    onSaved()
+                }
+                .onFailure { err ->
+                    ImageCodec.deleteManagedImage(applicationContext, path)
+                    _aiImageGenState.value = AiImageGenState.Error(
+                        message = err.localizedMessage ?: "保存菜品配图失败，请重试",
+                        isConfigError = false
+                    )
+                }
+        }
+    }
+
+    fun updateRecipeCoverFromGallery(recipeId: String, sourceUri: Uri) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val savedPath = ImageCodec.savePickedImageAsWebp(applicationContext, sourceUri)
+            val result = if (!savedPath.isNullOrBlank()) {
+                repository.updateRecipeCoverImage(recipeId, savedPath)
+                    .onFailure { ImageCodec.deleteManagedImage(applicationContext, savedPath) }
+            } else {
+                Result.failure(IllegalStateException("无法读取或解码所选图片"))
+            }
+            _isBusy.value = false
+            result.onSuccess {
+                _snackbarMessages.tryEmit("已更新菜品成品封面图")
+            }.onFailure { err ->
+                _snackbarMessages.tryEmit(err.localizedMessage ?: "更新菜品封面图失败")
+            }
+        }
+    }
+
+    fun cancelDishImageGeneration() {
+        aiImageGenJob?.cancel()
+        aiImageGenJob = null
+        _aiImageGenState.value = AiImageGenState.Idle
+    }
+
+    private fun launchDishImageGeneration(
+        request: DishImageRequest,
+        onImageReady: suspend (String) -> Unit
+    ) {
+        aiImageGenJob?.cancel()
+        val job = viewModelScope.launch {
+            _aiImageGenState.value = AiImageGenState.Generating(request.title.trim())
+            try {
+                val path = aiDishImageGenerator.generateDishImage(
+                    context = applicationContext,
+                    request = request,
+                    config = _aiProviderConfig.value
+                )
+                onImageReady(path)
+            } catch (e: AiConfigMissingException) {
+                _aiImageGenState.value = AiImageGenState.Error(
+                    message = e.message ?: "尚未配置 AI 接口密钥",
+                    isConfigError = true
+                )
+            } catch (e: AiImageModelUnsupportedException) {
+                _aiImageGenState.value = AiImageGenState.Error(
+                    message = e.message ?: "当前服务商未配置配图模型",
+                    isConfigError = true
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "AI dish image generation failed", e)
+                _aiImageGenState.value = AiImageGenState.Error(
+                    message = AiDishImageGenerator.mapExceptionToChinese(e),
+                    isConfigError = false
+                )
+            }
+        }
+        aiImageGenJob = job
     }
 
     fun checkForAppUpdates() {

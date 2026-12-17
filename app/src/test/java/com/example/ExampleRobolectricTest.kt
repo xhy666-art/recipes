@@ -2,10 +2,12 @@ package com.example
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.example.ai.AiDishImageGenerator
 import com.example.ai.AiProviderConfig
 import com.example.ai.AiProviderPrefs
 import com.example.ai.AiProviderPreset
 import com.example.ai.AiRecipeGenerator
+import com.example.ai.ParsedImagePayload
 import com.example.data.AppUpdateChecker
 import com.example.data.CookingLog
 import com.example.data.Recipe
@@ -46,8 +48,20 @@ class ExampleRobolectricTest {
         val loaded = AiProviderPrefs.load(context)
         assertEquals(AiProviderPreset.QWEN.id, loaded.presetId)
         assertEquals("qwen-max", loaded.modelName)
+        assertEquals("", loaded.imageModelName)
         assertEquals("sk-test-qwen-123456", loaded.apiKey)
         assertTrue(loaded.isConfigured)
+
+        AiProviderPrefs.save(
+            context,
+            AiProviderConfig(
+                presetId = AiProviderPreset.ZHIPU.id,
+                apiKey = "zhipu-key-123456",
+                imageModelName = "cogview-4"
+            )
+        )
+        val loadedZhipu = AiProviderPrefs.load(context)
+        assertEquals("cogview-4", loadedZhipu.effectiveImageModel())
     }
 
     @Test
@@ -146,5 +160,43 @@ class ExampleRobolectricTest {
         assertEquals(6, meta!!.versionCode)
         assertEquals("1.5", meta.versionName)
         assertEquals("升级测试", meta.changelog)
+    }
+
+    @Test
+    fun `dish image generator builds payloads and extracts url or base64`() {
+        val zhipuJson = AiDishImageGenerator.buildRequestJson(
+            endpointUrl = "https://open.bigmodel.cn/api/paas/v4/images/generations",
+            imageModel = "cogview-3-flash",
+            prompt = "红烧肉"
+        )
+        assertEquals("cogview-3-flash", zhipuJson.getString("model"))
+        assertEquals("1152x864", zhipuJson.getString("size"))
+
+        val siliconJson = AiDishImageGenerator.buildRequestJson(
+            endpointUrl = "https://api.siliconflow.cn/v1/images/generations",
+            imageModel = "Kwai-Kolors/Kolors",
+            prompt = "番茄炒蛋"
+        )
+        assertEquals("Kwai-Kolors/Kolors", siliconJson.getString("model"))
+        assertEquals("1024x1024", siliconJson.getString("image_size"))
+        assertEquals(1, siliconJson.getInt("batch_size"))
+
+        val urlPayload = AiDishImageGenerator.extractImagePayload(
+            """{"created":1700000000,"data":[{"url":"https://cdn.bigmodel.cn/dish.png"}]}"""
+        )
+        assertTrue(urlPayload is ParsedImagePayload.RemoteUrl)
+        assertEquals(
+            "https://cdn.bigmodel.cn/dish.png",
+            (urlPayload as ParsedImagePayload.RemoteUrl).url
+        )
+
+        val b64Payload = AiDishImageGenerator.extractImagePayload(
+            """{"data":[{"b64_json":"data:image/png;base64,AQID"}]}"""
+        )
+        assertTrue(b64Payload is ParsedImagePayload.Base64Data)
+        assertEquals(
+            "data:image/png;base64,AQID",
+            (b64Payload as ParsedImagePayload.Base64Data).base64
+        )
     }
 }
