@@ -23,7 +23,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,13 +54,13 @@ fun RecipeCoverImage(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val decodedBitmap by produceState<ImageBitmap?>(
+    val decodedBitmap = produceState<ImageBitmap?>(
         initialValue = ImageCodec.getCachedImageBitmap(coverImagePath, coverImageBase64),
         key1 = coverImagePath,
         key2 = coverImageBase64
     ) {
         value = ImageCodec.loadImageBitmapAsync(context, coverImagePath, coverImageBase64)
-    }
+    }.value
 
     Box(modifier = modifier) {
         when {
@@ -131,13 +130,13 @@ fun LocalAsyncPhoto(
     contentScale: ContentScale = ContentScale.Crop
 ) {
     val context = LocalContext.current
-    val decodedBitmap by produceState<ImageBitmap?>(
+    val decodedBitmap = produceState<ImageBitmap?>(
         initialValue = ImageCodec.getCachedImageBitmap(imagePath, legacyBase64),
         key1 = imagePath,
         key2 = legacyBase64
     ) {
         value = ImageCodec.loadImageBitmapAsync(context, imagePath, legacyBase64)
-    }
+    }.value
 
     decodedBitmap?.let { bitmap ->
         Image(
